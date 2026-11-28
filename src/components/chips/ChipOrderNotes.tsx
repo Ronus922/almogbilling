@@ -4,7 +4,10 @@
 // says who writes which. Three pieces, shared by every screen that shows a
 // note, so a note always carries the same label:
 //   · ChipOrderNotesIcon — a small note icon for a table row or a phone card:
-//     the notes open on hover and on a tap (a popover, never a wide column).
+//     the notes open on hover and on a tap (a popover).
+//   · ChipOrderNotesText — the notes themselves, as text (28/11/2026, Ronen:
+//     the chips tab's "הערות" column and the phone card): each with a short
+//     label, up to two lines; hover or a tap opens the same full popover.
 //   · ChipNoteBlock — one note in full, read only, with its label (the order
 //     window, the guard's order card, the reception window's line).
 //   · DeliveryNoteField — the optional "הערת מסירה" box of a hand-over: the
@@ -16,7 +19,9 @@ import { StickyNote } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { CHIP_NOTE_MAX, DELIVERY_NOTE_LABEL, GUARD_NOTE_LABEL, ORDERER_NOTE_LABEL } from '@/lib/chipOrders/notes';
+import {
+  CHIP_NOTE_MAX, DELIVERY_NOTE_LABEL, DELIVERY_NOTE_SHORT, GUARD_NOTE_LABEL, GUARD_NOTE_SHORT, ORDERER_NOTE_LABEL, ORDERER_NOTE_SHORT,
+} from '@/lib/chipOrders/notes';
 
 const WHEN = new Intl.DateTimeFormat('he-IL', {
   timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -37,12 +42,31 @@ export interface ChipOrderNotesValue {
 }
 
 /** The notes an order has, in their fixed order, with their labels. */
-function notesOf(v: ChipOrderNotesValue): { key: string; label: string; text: string; meta: string | null }[] {
-  const out: { key: string; label: string; text: string; meta: string | null }[] = [];
-  if (v.orderer_note) out.push({ key: 'orderer', label: ORDERER_NOTE_LABEL, text: v.orderer_note, meta: null });
-  if (v.guard_note) out.push({ key: 'guard', label: GUARD_NOTE_LABEL, text: v.guard_note, meta: null });
-  if (v.delivery_note) out.push({ key: 'delivery', label: DELIVERY_NOTE_LABEL, text: v.delivery_note, meta: noteMeta(v.delivery_note_by_name, v.delivery_note_at) });
+type NoteLine = { key: string; label: string; short: string; text: string; meta: string | null };
+function notesOf(v: ChipOrderNotesValue): NoteLine[] {
+  const out: NoteLine[] = [];
+  if (v.orderer_note) out.push({ key: 'orderer', label: ORDERER_NOTE_LABEL, short: ORDERER_NOTE_SHORT, text: v.orderer_note, meta: null });
+  if (v.guard_note) out.push({ key: 'guard', label: GUARD_NOTE_LABEL, short: GUARD_NOTE_SHORT, text: v.guard_note, meta: null });
+  if (v.delivery_note) out.push({ key: 'delivery', label: DELIVERY_NOTE_LABEL, short: DELIVERY_NOTE_SHORT, text: v.delivery_note, meta: noteMeta(v.delivery_note_by_name, v.delivery_note_at) });
   return out;
+}
+
+/** Every note of the order in full — the popover of the icon and of the text. */
+function NotesPopup({ list, testId }: { list: NoteLine[]; testId: string }) {
+  return (
+    <PopoverContent
+      dir="rtl"
+      side="bottom"
+      align="start"
+      className="flex w-[320px] flex-col gap-2 p-3"
+      data-testid={`${testId}-popup`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {list.map((n) => (
+        <ChipNoteBlock key={n.key} label={n.label} text={n.text} meta={n.meta} testId={`${testId}-${n.key}`} />
+      ))}
+    </PopoverContent>
+  );
 }
 
 /** One note in full, read only. */
@@ -81,18 +105,43 @@ export function ChipOrderNotesIcon({ notes, testId = 'chip-order-notes' }: { not
       >
         <StickyNote className="h-[18px] w-[18px]" aria-hidden />
       </PopoverTrigger>
-      <PopoverContent
-        dir="rtl"
-        side="bottom"
-        align="start"
-        className="flex w-[320px] flex-col gap-2 p-3"
-        data-testid={`${testId}-popup`}
+      <NotesPopup list={list} testId={testId} />
+    </Popover>
+  );
+}
+
+/**
+ * The notes as text (28/11/2026, Ronen — a chip of an order keeps them in
+ * view after the pickup): "מזמין: …", "לשומר: …", "מסירה (who · when): …",
+ * one after another, at most two lines (line breaks read as spaces); hover or
+ * a tap / click opens the popover with each in full. No note → null (the
+ * caller draws its own empty mark).
+ */
+export function ChipOrderNotesText({ notes, testId = 'chip-order-notes' }: { notes: ChipOrderNotesValue; testId?: string }) {
+  const list = notesOf(notes);
+  if (list.length === 0) return null;
+  const label = `הערות להזמנה: ${list.map((n) => n.label).join(', ')}`;
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={150}
+        aria-label={label}
+        data-testid={testId}
         onClick={(e) => e.stopPropagation()}
+        className="flex min-h-11 w-full min-w-0 cursor-pointer items-center rounded-[8px] text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)]"
       >
-        {list.map((n) => (
-          <ChipNoteBlock key={n.key} label={n.label} text={n.text} meta={n.meta} testId={`${testId}-${n.key}`} />
-        ))}
-      </PopoverContent>
+        <span className="line-clamp-2 min-w-0 text-[12.5px] font-medium leading-[1.5] text-[var(--chip-ink)] [overflow-wrap:anywhere]">
+          {list.map((n, i) => (
+            <span key={n.key} data-note={n.key}>
+              {i > 0 && <span className="text-[var(--chip-ink-ghost)]"> · </span>}
+              <b className="font-bold text-amber-800">{n.short}{n.meta && <span className="font-semibold text-amber-700/90"> ({n.meta})</span>}:</b>{' '}
+              {n.text.replace(/\s*\n\s*/g, ' ')}
+            </span>
+          ))}
+        </span>
+      </PopoverTrigger>
+      <NotesPopup list={list} testId={testId} />
     </Popover>
   );
 }

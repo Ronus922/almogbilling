@@ -3,7 +3,7 @@
 import { History, KeyRound, Search, UserX } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ChipMatchType, ChipOrderRef, ChipResidentRole, ChipWithHolder } from '@/lib/types/chips';
-import { ChipOrderNotesIcon } from './ChipOrderNotes';
+import { ChipOrderNotesText } from './ChipOrderNotes';
 import { CHIP_STATUS_LABEL, CHIP_TYPE_LABEL, RESIDENT_ROLE_LABEL } from '@/lib/constants/chips';
 import { resolveChipHolder } from '@/lib/chips/holder';
 
@@ -11,8 +11,10 @@ import { resolveChipHolder } from '@/lib/chips/holder';
 // ref covers only the issue window). Structure follows DESIGN.md §28.9
 // CSS-grid; colors/typography follow /var/billing-proof/whatsapp-broadcast/Chip.md.
 // THE HOLDER IS THE PRIMARY COLUMN — apartment + role sit beneath the name.
-// מחזיק · מספר צ׳יפ · סוג · סטטוס · הונפק · מנפיק
-const COLS = 'grid-cols-[1.9fr_1.4fr_0.8fr_1.1fr_0.9fr_0.9fr]';
+// מחזיק · מספר צ׳יפ · סוג · סטטוס · הונפק · מנפיק · הערות
+// "הערות" (28/11/2026, Ronen): the three notes of the chip's order as text —
+// they stay in view after the pickup, when the order has left the Orders tab.
+const COLS = 'grid-cols-[1.7fr_1.25fr_0.7fr_1fr_0.8fr_0.85fr_2fr]';
 
 // Role badge tones — mapped from the ref tone families (§ role cards).
 const ROLE_PILL: Record<ChipResidentRole, string> = {
@@ -144,8 +146,8 @@ function StatusPill({ chip }: { chip: ChipWithHolder }) {
 
 /** The order a chip was issued for (27/11/2026, Ronen): a delivered order
  *  leaves the Orders tab and lives on here — its number opens the order's
- *  window (as its Orders-tab row did; for a viewer who may open windows), and
- *  the note icon lists its three notes. */
+ *  window (as its Orders-tab row did; for a viewer who may open windows). Its
+ *  notes have their own column since 28/11/2026 (ChipOrderNotesText). */
 function ChipOrderLink({ order, onOpen }: { order: ChipOrderRef; onOpen?: (order: ChipOrderRef) => void }) {
   const label = <>הזמנה <span className="chip-num">{order.order_number}</span></>;
   return (
@@ -163,7 +165,6 @@ function ChipOrderLink({ order, onOpen }: { order: ChipOrderRef; onOpen?: (order
       ) : (
         <span className="text-[12.5px] font-semibold text-[var(--chip-ink-muted)]" data-testid="chips-row-order-number">{label}</span>
       )}
-      <ChipOrderNotesIcon notes={order} testId="chips-row-notes" />
     </span>
   );
 }
@@ -249,6 +250,7 @@ export function ChipsTable({
             <span className={cn(HEAD_CELL, 'text-center')}>סטטוס</span>
             <span className={cn(HEAD_CELL, 'text-center')}>הונפק</span>
             <span className={cn(HEAD_CELL, 'text-center')}>מנפיק</span>
+            <span className={cn(HEAD_CELL, 'text-start')}>הערות</span>
           </div>
 
           {/* rows */}
@@ -319,6 +321,10 @@ export function ChipsTable({
                 <span className="truncate text-center text-[13.5px] font-medium text-[var(--chip-ink-muted)]">
                   {c.issued_by_name || <Dash />}
                 </span>
+
+                <span className="flex min-w-0" data-testid="chips-row-notes-cell">
+                  {(c.order_ref && <ChipOrderNotesText notes={c.order_ref} testId="chips-row-notes" />) || <Dash />}
+                </span>
               </div>
             );
           })}
@@ -376,8 +382,9 @@ export function ChipsTable({
           return (
             <div key={c.id} className="rounded-[13px] border border-[var(--chip-border)] bg-[var(--chip-panel)]" data-testid="chips-card">
               {card}
-              <div className="flex min-h-11 items-center border-t border-[var(--chip-border)] px-4 py-2">
+              <div className="flex min-h-11 flex-col items-start gap-1 border-t border-[var(--chip-border)] px-4 py-2">
                 <ChipOrderLink order={c.order_ref} onOpen={onOrderOpen} />
+                <ChipOrderNotesText notes={c.order_ref} testId="chips-card-notes" />
               </div>
             </div>
           );

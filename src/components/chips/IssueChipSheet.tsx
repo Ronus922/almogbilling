@@ -236,7 +236,7 @@ function RegistryIssueSheet({
   // Who ordered (25/11/2026). Name and phone follow the first chip holder of
   // this save until the manager types in them.
   const [orderer, setOrderer] = useState<OrdererFields>(EMPTY_ORDERER_FIELDS);
-  const [ordererOwn, setOrdererOwn] = useState({ name: false, phone: false });
+  const [ordererOwn, setOrdererOwn] = useState({ name: false, phone: false, email: false });
   // How the NEW chips of this save are paid — nothing is chosen by default.
   // "מזומן" / "העברה בנקאית" confirm a SUM: the one on the screen when it was chosen.
   const [method, setMethod] = useState<ReceptionPaymentMethod | null>(null);
@@ -306,7 +306,7 @@ function RegistryIssueSheet({
     setBlocks([emptyBlock(0)]);
     setChipsVersion(0);
     setOrderer(EMPTY_ORDERER_FIELDS);
-    setOrdererOwn({ name: false, phone: false });
+    setOrdererOwn({ name: false, phone: false, email: false });
     setMethod(null);
     setConfirmedAmount(null);
     setCard(null);
@@ -500,12 +500,15 @@ function RegistryIssueSheet({
 
   // The orderer defaults to the first chip holder of THIS save — the first
   // block that gets a new number, else the first block — until the manager
-  // types a name / a phone of their own.
+  // types a name / a phone / an email of their own (the email too from
+  // 28/11/2026, Ronen: an email entered in the order shows here — the chips of
+  // an order carry their holder's email since then).
   const firstHolder = blocks.find((b) => effectivePending(b).length > 0) ?? blocks[0];
   const ordererShown: OrdererFields = {
     ...orderer,
     name: ordererOwn.name ? orderer.name : firstHolder?.holderName ?? '',
     phone: ordererOwn.phone ? orderer.phone : firstHolder?.holderPhone ?? '',
+    email: ordererOwn.email ? orderer.email : firstHolder?.email ?? '',
   };
   const ordererBad = ordererProblems(ordererShown, (p) => {
     const v = validatePhone(p);
@@ -616,7 +619,7 @@ function RegistryIssueSheet({
     setDirty(true);
     setServerError(null);
     setOrderer((o) => ({ ...o, [field]: value }));
-    if (field === 'name' || field === 'phone') setOrdererOwn((own) => ({ ...own, [field]: true }));
+    if (field === 'name' || field === 'phone' || field === 'email') setOrdererOwn((own) => ({ ...own, [field]: true }));
   }
 
   /** The reception saves this block's chips came from (shown again, read only). */
@@ -728,7 +731,7 @@ function RegistryIssueSheet({
     setCreateError(null);
     // Another apartment is another save: who orders and how it is paid start over.
     setOrderer(EMPTY_ORDERER_FIELDS);
-    setOrdererOwn({ name: false, phone: false });
+    setOrdererOwn({ name: false, phone: false, email: false });
     setMethod(null);
     setConfirmedAmount(null);
     setCard(null);

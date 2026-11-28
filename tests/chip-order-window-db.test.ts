@@ -146,11 +146,13 @@ d('chip order window on the DB', () => {
     }, admin, PRICE);
     expect(res).toEqual({ issued: 3, updated: 0, extra: null });
     const chips = (await pool.query(
-      `select chip_number, chip_type, order_item_id, order_holder_id, holder_name, resident_role from public.chips where chip_number = any($1::text[]) order by chip_number`,
+      `select chip_number, chip_type, order_item_id, order_holder_id, holder_name, holder_email, resident_role from public.chips where chip_number = any($1::text[]) order by chip_number`,
       [[num(1), num(2), num(3)]])).rows;
     expect(chips.map((c) => [c.chip_number, c.chip_type, c.order_item_id, c.order_holder_id])).toEqual([
       [num(1), 'physical', ids.itemA, ids.h0], [num(2), 'app', ids.itemA, ids.h0], [num(3), 'physical', ids.itemB, ids.h2],
     ]);
+    // The holder's email reaches the chips issued to them (28/11/2026); a holder with none gets none.
+    expect(chips.map((c) => [c.chip_number, c.holder_email])).toEqual([[num(1), 'dana@example.test'], [num(2), 'dana@example.test'], [num(3), null]]);
     const w = (await win.getChipOrderWindow(ids.itemA))!;
     expect(w.order.internal_note).toBe('הערה פנימית');
     expect(w.order).toMatchObject({ guard_note: 'להתקשר לפני המסירה', guard_note_by_name: admin.name, orderer_note: 'אני מבקש למסור את הכרטיסים לשכן' });
@@ -171,8 +173,32 @@ d('chip order window on the DB', () => {
     }, admin, PRICE);
     const h = (await pool.query(`select full_name, phone, email from public.chip_order_holders where id = $1`, [ids.h0])).rows[0];
     expect(h).toEqual({ full_name: 'דנה כהן-לוי', phone: '+972539300009', email: null });
-    const chips = (await pool.query(`select holder_name from public.chips where order_holder_id = $1`, [ids.h0])).rows;
+    const chips = (await pool.query(`select holder_name, holder_email from public.chips where order_holder_id = $1`, [ids.h0])).rows;
     expect(chips.every((c) => c.holder_name === 'דנה כהן-לוי')).toBe(true);
+    // The window cleared the email → its chips' email is cleared too.
+    expect(chips.map((c) => c.holder_email)).toEqual([null, null]);
+  });
+
+  it('the email reaches chips already issued: an edit replaces it, a chip with none is filled, and one typed on the chip is kept when the save did not touch the email (28/11/2026)', async () => {
+    const emails = async (holderId: string) =>
+      (await pool.query<{ e: string | null }>(`select holder_email as e from public.chips where order_holder_id = $1 order by chip_number`, [holderId])).rows.map((r) => r.e);
+    // An edit of the email in the window → every chip of the person.
+    await win.saveChipOrderWindow(ids.order, {
+      holders: [{ id: ids.h0, item_id: ids.itemA, role: 'owner', full_name: 'דנה כהן-לוי', phone: '0539300009', email: 'Dana.New@Example.test', new_chips: [] }],
+    }, admin, PRICE);
+    expect(await emails(ids.h0)).toEqual(['dana.new@example.test', 'dana.new@example.test']);
+    // A chip that lost its email (an older issue) is filled by any save of the person.
+    await pool.query(`update public.chips set holder_email = null where chip_number = $1`, [num(1)]);
+    await win.saveChipOrderWindow(ids.order, {
+      holders: [{ id: ids.h0, item_id: ids.itemA, role: 'owner', full_name: 'דנה כהן-לוי', phone: '0539300009', email: 'dana.new@example.test', new_chips: [] }],
+    }, admin, PRICE);
+    expect(await emails(ids.h0)).toEqual(['dana.new@example.test', 'dana.new@example.test']);
+    // An email typed on the chip itself (the window without an order) stays when the person's line has none and the save did not change it.
+    await pool.query(`update public.chips set holder_email = 'typed.on.chip@example.test' where chip_number = $1`, [num(3)]);
+    await win.saveChipOrderWindow(ids.order, {
+      holders: [{ id: ids.h2, item_id: ids.itemB, role: 'owner', full_name: 'דנה כהן', phone: '0539300001', email: null, new_chips: [] }],
+    }, admin, PRICE);
+    expect(await emails(ids.h2)).toEqual(['typed.on.chip@example.test']);
   });
 
   it('a staff holder is never priced; it can be removed only while it has no chip', async () => {

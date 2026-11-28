@@ -396,7 +396,8 @@ export async function saveChipOrderWindow(
       return c;
     };
     type NewChip = { number: string; chip_type: ChipType };
-    type Who = { role: ChipResidentRole; name: string; chipPhone: string | null };
+    /** The person a block's chips are issued to — the email of their holder line too (28/11/2026). */
+    type Who = { role: ChipResidentRole; name: string; chipPhone: string | null; email: string | null };
     /** New numbers of one person, per type, in groups the chips module accepts. */
     const pushGroups = (
       bucket: PerContact, holderIndex: number, who: Who, chips: NewChip[], link: { order_item_id: string; order_holder_id: string },
@@ -408,6 +409,7 @@ export async function saveChipOrderWindow(
             resident_role: who.role,
             holder_name: who.name,
             holder_phone: who.chipPhone,
+            holder_email: who.email,
             chip_type: type,
             numbers: nums.slice(k, k + MAX_CHIPS_PER_GROUP),
             ...link,
@@ -439,10 +441,13 @@ export async function saveChipOrderWindow(
       }
 
       let holderId: string;
+      /** The window changed this person's email (then it reaches their chips even when cleared). */
+      let emailEdited = false;
       if (h.id) {
         const cur = lines.get(h.id);
         if (!cur || cur.item_id !== item.id) throw new WindowInputError('holder_not_in_order');
         holderId = h.id;
+        emailEdited = (cur.email ?? null) !== email;
         if (cur.role !== h.role || cur.full_name !== name || cur.phone !== phone || (cur.email ?? null) !== email) {
           // The person's details — also on the holder lines of the reception
           // orders that hold this person's paid extras.
@@ -481,12 +486,15 @@ export async function saveChipOrderWindow(
       const chipPhone = phone ? validatePhone(phone).normalized || phone : null;
       // The holder's name / phone / role reach the chips already linked to it —
       // its own, and the paid extras that were added for it (they sit on a
-      // reception order's holder line that points back at this one).
+      // reception order's holder line that points back at this one). The email
+      // (28/11/2026) fills a chip that has none, and replaces a chip's own only
+      // when this window changed the person's email — one typed on a chip
+      // elsewhere is never wiped by a save that did not touch it.
       const linked = (
         await client.query<{
-          id: string; holder_name: string | null; holder_phone: string | null; resident_role: ChipResidentRole; own_active: boolean;
+          id: string; holder_name: string | null; holder_phone: string | null; holder_email: string | null; resident_role: ChipResidentRole; own_active: boolean;
         }>(
-          `select c.id, c.holder_name, c.holder_phone, c.resident_role,
+          `select c.id, c.holder_name, c.holder_phone, c.holder_email, c.resident_role,
                   (c.order_holder_id = $1 and c.status = 'active') as own_active
              from public.chips c
             where c.order_holder_id = $1
@@ -504,11 +512,13 @@ export async function saveChipOrderWindow(
         if ((c.holder_name ?? null) !== name) patch.holder_name = name;
         if ((e164(c.holder_phone) ?? c.holder_phone ?? null) !== (e164(chipPhone) ?? chipPhone)) patch.holder_phone = chipPhone;
         if (c.resident_role !== h.role) patch.resident_role = h.role;
+        const chipEmail = c.holder_email?.trim().toLowerCase() || null;
+        if (chipEmail !== email && (emailEdited || (chipEmail === null && email !== null))) patch.holder_email = email;
         if (Object.keys(patch).length > 1) bucket.updates.push(patch);
       }
       const fresh = h.new_chips.map((n) => ({ number: n.number.trim(), chip_type: n.chip_type })).filter((n) => n.number !== '');
       if (fresh.length > 0) {
-        lots.push({ item, holderId, holderIndex: index, who: { role: h.role, name, chipPhone }, phone, email, chips: fresh });
+        lots.push({ item, holderId, holderIndex: index, who: { role: h.role, name, chipPhone, email }, phone, email, chips: fresh });
       }
     }
 
