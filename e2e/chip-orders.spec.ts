@@ -3059,7 +3059,7 @@ test.describe.serial('test mode', () => {
     await expect(page.getByTestId('chip-order-closed')).toHaveCount(0);
 
     // Every part of the form is on the screen from the start, and one button pays.
-    for (const title of ['ההזמנה', 'פרטי התקשרות', 'אישור ותשלום']) {
+    for (const title of ['ההזמנה', 'פרטי התקשרות', 'פרטי תשלום']) {
       await expect(page.locator('.cr-chead b').filter({ hasText: title })).toBeVisible();
     }
     // The contact details are the first row's from the start (26/11/2026): the box is
@@ -3069,7 +3069,7 @@ test.describe.serial('test mode', () => {
     await expect(page.locator('#co-email')).toHaveCount(0);
     await expect(page.getByTestId('chip-order-contact-same')).toHaveText('העדכונים והקבלה יישלחו אל: — · —');
     await expect(page.getByRole('checkbox', { name: /הפרטים שמסרתי הינם נכונים/ })).toBeVisible();
-    await expect(page.getByTestId('chip-order-pay')).toHaveText(/^תשלום מאובטח — /);
+    await expect(page.getByTestId('chip-order-pay')).toHaveText(/^תשלום מאובטח · /);
     await expect(page.getByLabel('קוד אימות')).toHaveCount(0);
     // No PayPlus sandbox here (CI): the card block is the reference's boxes, not
     // typeable, with the line that says what the button does instead; no wallets.

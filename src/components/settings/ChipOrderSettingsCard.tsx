@@ -74,6 +74,7 @@ export function ChipOrderSettingsCard({
     pickupText: '',
     termsText: '',
     ordersOpen: false,
+    helpWhatsapp: DEFAULT_CHIP_ORDER_SETTINGS.helpWhatsapp,
   });
 
   useEffect(() => {
@@ -91,6 +92,7 @@ export function ChipOrderSettingsCard({
           pickupText: d.settings.pickupText,
           termsText: d.settings.termsText,
           ordersOpen: d.settings.ordersOpen,
+          helpWhatsapp: d.settings.helpWhatsapp,
         });
       } catch {
         if (!cancelled) {
@@ -121,10 +123,12 @@ export function ChipOrderSettingsCard({
           pickupText: form.pickupText,
           termsText: form.termsText,
           ordersOpen: form.ordersOpen,
+          helpWhatsapp: form.helpWhatsapp,
         }),
       });
       const data = (await r.json().catch(() => ({}))) as Partial<SettingsAnswer> & { error?: string };
       if (!r.ok) throw new Error(data.error ?? 'שמירה נכשלה');
+      if (data.settings) setForm((f) => ({ ...f, helpWhatsapp: data.settings!.helpWhatsapp }));
       if (data.payments) setPayments(data.payments);
       if (data.morning) setMorning(data.morning);
       toast.success('הגדרות הזמנת הצ׳יפים נשמרו');
@@ -198,6 +202,29 @@ export function ChipOrderSettingsCard({
             className="min-h-[96px] px-3 py-2"
           />
           <p className="text-[12px] text-slate-500">מוצגים בעמוד ההזמנה מעל תיבות האישור, לפני התשלום.</p>
+        </div>
+
+        {/* "נתקעת בתשלום?" under the pay button of /chip-order (28/11/2026). */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="co-helpWhatsapp" className="text-base font-medium text-muted-foreground">וואטסאפ לעזרה בתשלום</Label>
+            <Input
+              id="co-helpWhatsapp"
+              value={form.helpWhatsapp}
+              onChange={(e) => set('helpWhatsapp', e.target.value)}
+              dir="ltr"
+              inputMode="tel"
+              placeholder="05XXXXXXXX"
+              maxLength={13}
+              disabled={disabled}
+              aria-describedby="co-helpWhatsapp-hint"
+              className="h-10 px-3 py-2 tabular-nums"
+              data-testid="chip-order-help-whatsapp"
+            />
+            <p id="co-helpWhatsapp-hint" className="text-[12px] text-slate-500">
+              מוצג בעמוד ההזמנה מתחת לכפתור התשלום: „נתקעת בתשלום? כתבו לנו בוואטסאפ ונעזור”. ריק — השורה לא מוצגת.
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">

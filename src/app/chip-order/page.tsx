@@ -4,7 +4,7 @@ import { getChipOrderSettings } from '@/lib/db/appSettings';
 import { listOrderableApartments } from '@/lib/db/chipOrders';
 import { chipOrdersOpen } from '@/lib/chipOrders/server';
 import { isValidTestToken } from '@/lib/chipOrders/testMode';
-import { CHIP_ORDER_TEST_BANNER } from '@/lib/chipOrders/model';
+import { CHIP_ORDER_TEST_BANNER, whatsappHelpUrl } from '@/lib/chipOrders/model';
 import { CHIP_ORDER_TEST_CARD_BANNER } from '@/lib/chipOrders/card';
 import { liveCardConfig, testCardConfig } from '@/lib/chipOrders/cardPayment';
 import { receiptsAreEmailed } from '@/lib/chipOrders/documents';
@@ -75,6 +75,8 @@ export default async function ChipOrderPage({
         // Only where true: a REAL order (a test payment never gets a Morning
         // document) and the Morning key in place — Morning emails the document.
         receiptByEmail={!testToken && cardPayment && receiptsAreEmailed()}
+        // "נתקעת בתשלום?" (28/11/2026): null = the setting is empty → no line.
+        helpWhatsappUrl={whatsappHelpUrl(settings.helpWhatsapp)}
       />
     </ChipOrderShell>
   );

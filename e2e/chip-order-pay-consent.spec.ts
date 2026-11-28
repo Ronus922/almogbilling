@@ -39,6 +39,8 @@ const APT_OWN = `993${tag}1`;
 const APT_REN = `993${tag}2`;
 const APT_NOL = `993${tag}3`;
 const APT_FAIL = `993${tag}4`;
+const APT_TAB = `993${tag}5`;
+const APT_PANEL = `993${tag}6`;
 const PDF = Buffer.from('%PDF-1.4\n% e2e lease\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n');
 const AGREE = /הפרטים שמסרתי הינם נכונים/;
 const AGREE_RENT = /השוכר מתחייב להחזיר את הכרטיס/;
@@ -48,7 +50,7 @@ const storageUrl = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://local
 const storage = new StorageStub();
 const made = { contacts: [] as string[], tokens: new Set<string>() };
 const contexts: BrowserContext[] = [];
-const saved: { testMode: unknown } = { testMode: undefined };
+const saved: { testMode: unknown; chipOrders: unknown } = { testMode: undefined, chipOrders: undefined };
 let server: ChildProcess | null = null;
 let link = '';
 
@@ -218,10 +220,13 @@ const phone = () => `0539${String(Date.now()).slice(-6)}`;
 
 test.describe.serial('/chip-order: the card before the agreement boxes', () => {
   test.beforeAll(async () => {
-    for (const apt of [APT_OWN, APT_REN, APT_NOL, APT_FAIL]) {
+    for (const apt of [APT_OWN, APT_REN, APT_NOL, APT_FAIL, APT_TAB, APT_PANEL]) {
       const c = await pool.query<{ id: string }>(`insert into public.contacts (apartment_number) values ($1) returning id`, [apt]);
       made.contacts.push(c.rows[0]!.id);
     }
+    // The chip-order settings row: the help-line test changes it, and it comes back at the end.
+    const settingsRow = await pool.query<{ value: unknown }>(`select value from public.app_settings where key = 'chip_orders'`);
+    saved.chipOrders = settingsRow.rows[0]?.value ?? null;
     // The test link: this file's own token (the previous row comes back at the end).
     const before = await pool.query<{ value: unknown }>(`select value from public.app_settings where key = 'chip_orders_test_mode'`);
     saved.testMode = before.rows[0]?.value ?? null;
@@ -261,6 +266,8 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
       .map((k) => k.slice('chip-order-leases/'.length));
     for (const key of leaseKeys) await pool.query(`delete from public.chip_lease_uploads where object_key = $1`, [key]);
     for (const id of made.contacts) await pool.query(`delete from public.contacts where id = $1`, [id]);
+    if (saved.chipOrders === null) await pool.query(`delete from public.app_settings where key = 'chip_orders'`);
+    else if (saved.chipOrders !== undefined) await pool.query(`update public.app_settings set value = $1::jsonb where key = 'chip_orders'`, [JSON.stringify(saved.chipOrders)]);
     if (saved.testMode === null) await pool.query(`delete from public.app_settings where key = 'chip_orders_test_mode'`);
     else await pool.query(`update public.app_settings set value = $1::jsonb where key = 'chip_orders_test_mode'`, [JSON.stringify(saved.testMode)]);
     await storage.stop();
@@ -283,20 +290,26 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     const pay = page.getByTestId('chip-order-pay');
     await expect(pay).toBeDisabled();
     await expect(page.getByTestId('chip-order-consent-missing')).toHaveText('כדי לשלם יש לסמן את תיבת האישור.');
-    // The wallet charges on its own click: covered and inert until the consent
-    // is recorded, with the same line.
+    // The wallet tab (28/11/2026): the wallet charges on its own click —
+    // covered and inert until the consent is recorded, with the same line;
+    // the card's pay button is not on that tab.
+    const walletTab = page.getByTestId('chip-order-method-wallet');
+    const cardTab = page.getByTestId('chip-order-method-card');
+    await walletTab.click();
     const walletRow = page.getByTestId('chip-order-wallets');
     await expect(walletRow).toBeVisible();
     await expect(walletRow.locator('.cr-wallets')).toHaveAttribute('inert', '');
     await expect(page.getByTestId('chip-order-wallets-consent')).toHaveText('כדי לשלם יש לסמן את תיבת האישור.');
+    await expect(pay).toHaveCount(0);
 
-    // Ticked: the button is live at once; the wallet once the server recorded it.
+    // Ticked: the wallet is live once the server recorded it; on the card tab the button is live.
     await page.getByRole('checkbox', { name: AGREE }).check();
-    await expect(pay).toBeEnabled();
-    await expect(page.getByTestId('chip-order-consent-missing')).toHaveCount(0);
     await expect.poll(async () => (await orderState(sessions[0]!.token))?.terms).toBe(true);
     await expect(walletRow.locator('.cr-wallets')).not.toHaveAttribute('inert', '');
     await expect(page.getByTestId('chip-order-wallets-consent')).toHaveCount(0);
+    await cardTab.click();
+    await expect(pay).toBeEnabled();
+    await expect(page.getByTestId('chip-order-consent-missing')).toHaveCount(0);
     // Ticking saved the order again — the same session, the card as typed.
     expect(sessions).toHaveLength(1);
     await expect(page.locator('[data-e2e-pp="cc"]')).toHaveValue('4580458045804580');
@@ -409,5 +422,135 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.getByTestId('chip-order-confirmation')).toBeVisible();
     expect(charges).toHaveLength(1);
     expect(charges[0]!.terms).toBe(true);
+  });
+
+  // ── Stage B: the payment section (28/11/2026, ref/chip-order/payment-section-ref.png) ──
+
+  test('the payment section: the card tab by default; the wallet tab only for a wallet PayPlus drew — side by side on a phone, stacked when they do not fit; by click and by keyboard; the pay button only on the card tab, with the order total', async ({ browser }) => {
+    const { page } = await cardPage(browser, { phone: true, wallet: true });
+    await page.goto(`${BASE}${link}`);
+    const cardTab = page.getByTestId('chip-order-method-card');
+    const walletTab = page.getByTestId('chip-order-method-wallet');
+    const cardRadio = page.getByRole('radio', { name: /כרטיס אשראי/ });
+    const walletRadio = page.getByRole('radio', { name: /ארנק דיגיטלי/ });
+    // Before the payment window: the card tab alone, chosen.
+    await expect(cardTab).toContainText('כרטיס אשראי');
+    await expect(cardTab).toContainText('מזינים כאן, בלי לצאת מהאתר');
+    await expect(cardRadio).toBeChecked();
+    await expect(walletTab).toHaveCount(0);
+    await fillOwner(page, APT_TAB, phone());
+    await fillAddress(page);
+    await expect(page.getByTestId('chip-order-card-hosted')).toHaveAttribute('data-state', 'active');
+
+    // PayPlus drew a wallet: its tab, naming only that wallet, beside the card's.
+    await expect(walletTab).toContainText('ארנק דיגיטלי');
+    await expect(walletTab).toContainText('Google Pay');
+    await expect(walletTab).not.toContainText('Apple Pay');
+    await expect(walletTab).not.toContainText('bit');
+    let [a, b] = [await cardTab.boundingBox(), await walletTab.boundingBox()];
+    expect(Math.abs(a!.y - b!.y)).toBeLessThan(2);
+    // Too narrow for both: stacked, and nothing scrolls sideways.
+    await page.setViewportSize({ width: 340, height: 800 });
+    [a, b] = [await cardTab.boundingBox(), await walletTab.boundingBox()];
+    expect(b!.y).toBeGreaterThan(a!.y + a!.height - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // The pay button carries the order's total.
+    const total = Number(((await page.getByTestId('chip-order-total').textContent()) ?? '').replace(/[^\d.]/g, ''));
+    expect(total).toBeGreaterThan(0);
+    await expect(page.getByTestId('chip-order-pay')).toHaveText(`תשלום מאובטח · ${total} ₪`);
+    await expect(page.getByText('הסליקה מבוצעת באמצעות חברת הסליקה PayPlus.')).toBeVisible();
+
+    // The wallet tab: the card panel and the pay button go, the wallet buttons come.
+    await walletTab.click();
+    await expect(walletRadio).toBeChecked();
+    await expect(page.getByTestId('chip-order-card-panel')).toBeHidden();
+    await expect(page.getByTestId('chip-order-wallet-panel')).toBeVisible();
+    await expect(page.getByTestId('chip-order-pay')).toHaveCount(0);
+    await expect(page.getByTestId('chip-order-wallet-mode')).toBeVisible();
+    // Back by keyboard — one radio group: the card panel as it was typed.
+    await walletRadio.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(cardRadio).toBeChecked();
+    await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
+    await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
+    await expect(page.getByTestId('chip-order-pay')).toBeVisible();
+  });
+
+  test('the card panel: no wallet on the payment page → no wallet tab; the reference\'s rows and lines; every editable field white with a clear border', async ({ browser }) => {
+    const { page } = await cardPage(browser);
+    await page.goto(`${BASE}${link}`);
+    // Before the window opens, the boxes really cannot be typed into — they alone look muted.
+    const name = page.locator('#pp-name');
+    await expect(name).toBeDisabled();
+    await fillOwner(page, APT_PANEL, phone());
+    await fillAddress(page);
+    await expect(page.getByTestId('chip-order-card-hosted')).toHaveAttribute('data-state', 'active');
+    await expect(page.getByTestId('chip-order-method-card')).toBeVisible();
+    await expect(page.getByTestId('chip-order-method-wallet')).toHaveCount(0);
+    await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
+
+    const panel = page.getByTestId('chip-order-card-panel');
+    await expect(panel.locator('.cr-safe')).toHaveText('טופס מאובטח ומוצפן');
+    await expect(panel.locator('.cr-secure')).toHaveText('פרטי הכרטיס נשלחים מוצפנים ישירות לחברת הסליקה ואינם עוברים או נשמרים בשרתים שלנו.');
+    await expect(page.locator('#pp-id-hint')).toHaveText('נדרש על ידי חברות האשראי בישראל לאימות העסקה.');
+    await expect(page.getByLabel('תעודת זהות של בעל הכרטיס')).toBeEnabled();
+    // The rows: the number alone; expiry + CVV; name + ID.
+    const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+    const [cc, exp, cvv, nm, id] = [await box('#pp-cc-wrap'), await box('#pp-expiry-wrap'), await box('#pp-cvv-wrap'), await box('#pp-name-wrap'), await box('#pp-id-wrap')];
+    expect(Math.abs(exp.y - cvv.y)).toBeLessThan(2);
+    expect(Math.abs(nm.y - id.y)).toBeLessThan(2);
+    expect(exp.y).toBeGreaterThan(cc.y + cc.height - 1);
+    expect(nm.y).toBeGreaterThan(exp.y + exp.height - 1);
+    expect(cc.width).toBeGreaterThan(exp.width + cvv.width);
+
+    // White, a 1px border that shows — the order's own fields and the card's.
+    const fields: [string, ReturnType<Page['locator']>][] = [
+      ['holder name', page.locator('#pp-name')],
+      ['street', page.locator('#co-street')],
+      ['row name', page.getByTestId('chip-order-line').nth(0).getByLabel('שם מלא')],
+    ];
+    for (const [sel, field] of fields) {
+      const st = await field.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, w: cs.borderTopWidth, c: cs.borderTopColor };
+      });
+      expect(st.bg, sel).toBe('rgb(255, 255, 255)');
+      expect(st.w, sel).toBe('1px');
+      expect(st.c, sel).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+    }
+    const hf = await page.locator('#pp-cc-wrap .cr-hf').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, w: cs.borderTopWidth };
+    });
+    expect(hf).toEqual({ bg: 'rgb(255, 255, 255)', w: '1px' });
+    // Each agreement box in a bordered row of its own.
+    const agreeRow = page.locator('.cr-agrees > .cr-agree').first();
+    expect(await agreeRow.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px');
+  });
+
+  test('"נתקעת בתשלום?" opens WhatsApp to the number of the settings in a new tab (0526628944 by default), and is gone when the setting is empty', async ({ browser }) => {
+    // The default: a settings row without the key.
+    await pool.query(`update public.app_settings set value = value - 'helpWhatsapp' where key = 'chip_orders'`);
+    const { page } = await cardPage(browser);
+    await page.goto(`${BASE}${link}`);
+    const help = page.getByTestId('chip-order-help');
+    await expect(help).toHaveText('נתקעת בתשלום? כתבו לנו בוואטסאפ ונעזור');
+    await expect(help).toHaveAttribute('href', 'https://wa.me/972526628944');
+    await expect(help).toHaveAttribute('target', '_blank');
+    await expect(help).toHaveAttribute('rel', /noopener/);
+    // Another number in the settings → that one.
+    await pool.query(
+      `insert into public.app_settings (key, value) values ('chip_orders', '{"helpWhatsapp":"0541234567"}'::jsonb)
+       on conflict (key) do update set value = public.app_settings.value || excluded.value`,
+    );
+    await page.reload();
+    await expect(help).toHaveAttribute('href', 'https://wa.me/972541234567');
+    // Emptied in the settings → no line.
+    await pool.query(`update public.app_settings set value = value || '{"helpWhatsapp":""}'::jsonb where key = 'chip_orders'`);
+    await page.reload();
+    await expect(page.getByTestId('chip-order-pay')).toBeVisible();
+    await expect(help).toHaveCount(0);
   });
 });

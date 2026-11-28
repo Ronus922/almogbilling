@@ -483,7 +483,6 @@
   /* The processor's fields: the public page's own skin (PayPlusCardFields and
      its .cr-* boxes), without that page's box around it. */
   .ci-crbox.cr-skin { min-height: 0; background: none; }
-  .ci-crbox .cr-ppbox > div > .cr-frow:first-child { margin-top: 0; }
   .ci-cardact { display: flex; }
   .ci-btn.ci-cardcharge { height: 44px; padding-inline: 22px; font-size: 14px; }
   /* Paid: the card part is locked — what was charged, and for which order. */

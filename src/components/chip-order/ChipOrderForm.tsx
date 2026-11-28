@@ -22,11 +22,13 @@
 //     email is then required); unticked, the inputs come back prefilled with
 //     that row's values. The order is saved with them exactly as before
 //     (src/lib/chipOrders/contact.ts).
-//   · אישור ותשלום — the wallet buttons (Google Pay / Apple Pay, each only
-//     where the device and the account offer it) above PayPlus's hosted card
-//     fields (PayPlusCardFields).
-//   · the agreement card — "the details are correct", plus the renter
-//     commitment when a renter row exists, and the one pay button.
+//   · פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) — two
+//     tabs, "כרטיס אשראי" (PayPlus's hosted card fields in one bordered
+//     panel) and "ארנק דיגיטלי" (Google Pay / Apple Pay — only when the
+//     device and the account offer one; no wallet, no tab), then the
+//     agreement boxes ("the details are correct", plus the renter commitment
+//     when a renter row exists), the one pay button, and the WhatsApp help
+//     line of the settings (PayPlusCardFields).
 //
 // Card payment (`cardPayment`). A payment session can only be opened for an
 // order that exists, at the amount the server computed for it. So the order
@@ -75,7 +77,7 @@ import { CONTACT_TEXT, contactErrors, contactFieldKey, isEmail } from '@/lib/chi
 import {
   CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
-import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle } from './PayPlusCardFields';
+import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle, type PayMethod } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
 import { ChipOrderConfirmation, type ConfirmedRow } from './ChipOrderConfirmation';
 
@@ -324,7 +326,10 @@ const BuildingIcon = () => <Svg><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1m4 0h1M
 const PhoneIcon = () => (
   <Svg><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92Z" /></Svg>
 );
-const ShieldIcon = () => <Svg><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></Svg>;
+const CardIcon = () => <Svg><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></Svg>;
+const WhatsAppIcon = () => (
+  <Svg size={15}><path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" /><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" /></Svg>
+);
 const LockIcon = ({ size = 17, sw = 2 }: { size?: number; sw?: number }) => (
   <Svg size={size} sw={sw}><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></Svg>
 );
@@ -339,7 +344,7 @@ function Err({ msg }: { msg?: string }) {
 }
 
 export function ChipOrderForm({
-  apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false,
+  apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false, helpWhatsappUrl = null,
 }: {
   apartments: string[];
   pricing: Pricing;
@@ -352,6 +357,9 @@ export function ChipOrderForm({
   /** "הקבלה תישלח למייל לאחר התשלום" (under the form and the confirmation) —
    *  only when a receipt really goes out by email. */
   receiptByEmail?: boolean;
+  /** "נתקעת בתשלום?" under the pay button (28/11/2026): the wa.me link of the
+   *  chip-order settings' number; null = the setting is empty, no line. */
+  helpWhatsappUrl?: string | null;
 }) {
   const testHeaders: Record<string, string> = testToken ? { [CHIP_ORDER_TEST_HEADER]: testToken } : {};
   const seq = useRef(1);
@@ -474,6 +482,9 @@ export function ChipOrderForm({
     && session !== null && session.trackingToken === saved.trackingToken && session.amount === saved.total;
   // What the pay button (and the wallets) still wait for: the boxes.
   const consentLine = consentMissingLine(agree, hasRenter, agreeRent);
+  // The payment tab (28/11/2026): on the wallet tab the wallet buttons are the
+  // payment, and the card's pay button is not shown.
+  const [payMethod, setPayMethod] = useState<PayMethod>('card');
 
   // ── The automatic save (card payment only) ───────────────────────────────
   const autoSave = cardPayment && done === null && detailsValid && dirty && !busy && !saving
@@ -1006,7 +1017,8 @@ export function ChipOrderForm({
     <form
       className="flex flex-col gap-4"
       noValidate
-      onSubmit={(e) => { e.preventDefault(); void onPay(); }}
+      // On the wallet tab the wallet buttons pay; Enter in a field charges nothing.
+      onSubmit={(e) => { e.preventDefault(); if (payMethod !== 'wallet') void onPay(); }}
     >
       <section className="cr-intro">
         <p>דיירים יקרים,</p>
@@ -1213,17 +1225,19 @@ export function ChipOrderForm({
         </div>
       </section>
 
-      {/* אישור ותשלום — the wallet buttons and PayPlus's hosted card fields,
-          live once the order is saved. Before that (and in the test mode
-          without a PayPlus sandbox) the boxes are drawn but not typeable. */}
+      {/* פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) — the
+          two tabs (card / wallet), the card panel with PayPlus's hosted
+          fields, the agreement boxes, the pay button. The fields are live once
+          the order is saved; before that (and in the test mode without a
+          PayPlus sandbox) they are drawn but not typeable. */}
       <section className="cr-card" data-testid="chip-order-card-fields" ref={cardSection}>
         <div className="cr-chead">
-          <span className="cr-cic cr-green"><ShieldIcon /></span>
-          <div><b>אישור ותשלום</b><small>תשלום מאובטח בכרטיס אשראי</small></div>
+          <span className="cr-cic"><CardIcon /></span>
+          <div><b>פרטי תשלום</b><small>מלאו את פרטי הכרטיס כאן. אין צורך לעבור לאתר חיצוני.</small></div>
         </div>
-        <div className="cr-cbody cr-cbody-tight">
+        <div className="cr-cbody">
           {(saving || saved) && (
-            <p className="cr-ppinfo" role="status" data-testid="chip-order-saved">
+            <p className="cr-ppinfo cr-ppinfo-first" role="status" data-testid="chip-order-saved">
               {saving || !saved ? CARD_TEXT.saving : (
                 <>
                   הזמנה <span className="cr-num">{saved.orderNumber}</span> נשמרה וממתינה לתשלום — סה&quot;כ{' '}
@@ -1237,36 +1251,30 @@ export function ChipOrderForm({
             ref={cardRef}
             active={phase === 'ready' || phase === 'paying'}
             onEvent={onCardEvent}
-            wallets={{ armed: walletsArmed, onGate: onWalletGate, note: consentLine }}
+            wallets={{ armed: walletsArmed, onGate: onWalletGate, note: consentLine, onMethod: setPayMethod }}
           />
           {cardHint && <p className="cr-pphint" role="status" data-testid="chip-order-card-hint">{cardHint}</p>}
           {secure3d && <div className="cr-3ds-backdrop" aria-hidden="true" />}
-          <div className="cr-secure">
-            <LockIcon size={14} sw={2.2} />
-            הפרטים מוצפנים ומאובטחים — העסקה מבוצעת בתקן PCI‑DSS
-          </div>
-        </div>
-      </section>
 
-      {/* Agreement + pay */}
-      <section className="cr-card">
-        <div className="cr-cbody">
           {termsText.trim() && (
             <details className="cr-terms">
               <summary>תנאי ההזמנה</summary>
               <p>{termsText}</p>
             </details>
           )}
-          <label className={cn('cr-agree', errors.agree && 'cr-bad')}>
-            <input type="checkbox" checked={agree} disabled={locked} onChange={(e) => setAgree(e.target.checked)} />
-            <span>אני מאשר שהפרטים שמסרתי הינם נכונים.</span>
-          </label>
-          {hasRenter && (
-            <label className={cn('cr-agree', errors.agreeRent && 'cr-bad')}>
-              <input type="checkbox" checked={agreeRent} disabled={locked} onChange={(e) => setAgreeRent(e.target.checked)} />
-              <span>השוכר מתחייב להחזיר את הכרטיס ולא לעשות בו שימוש לאחר סיום תקופת השכירות.</span>
+          {/* The agreement boxes — each in a bordered row of its own (28/11/2026). */}
+          <div className="cr-agrees">
+            <label className={cn('cr-agree', errors.agree && 'cr-bad')}>
+              <input type="checkbox" checked={agree} disabled={locked} onChange={(e) => setAgree(e.target.checked)} />
+              <span>אני מאשר שהפרטים שמסרתי הינם נכונים.</span>
             </label>
-          )}
+            {hasRenter && (
+              <label className={cn('cr-agree', errors.agreeRent && 'cr-bad')}>
+                <input type="checkbox" checked={agreeRent} disabled={locked} onChange={(e) => setAgreeRent(e.target.checked)} />
+                <span>השוכר מתחייב להחזיר את הכרטיס ולא לעשות בו שימוש לאחר סיום תקופת השכירות.</span>
+              </label>
+            )}
+          </div>
 
           {serverError && <div role="alert" className="cr-alert">{serverError}</div>}
 
@@ -1280,15 +1288,30 @@ export function ChipOrderForm({
             </div>
           )}
 
-          <button type="submit" className="cr-submit" disabled={buttonBusy || consentLine !== null}
-            aria-describedby={consentLine ? 'co-consent-line' : undefined} data-testid="chip-order-pay">
-            {buttonBusy ? <Loader2 className="h-[17px] w-[17px] cr-spin" /> : <LockIcon />}
-            {buttonText
-              ? <span>{buttonText}</span>
-              : <span>תשלום מאובטח — <b className="cr-num">{formatIlsAfter(total)}</b></span>}
-          </button>
-          {/* What the button waits for — the boxes above it (28/11/2026). */}
-          {consentLine && <p id="co-consent-line" className="cr-consentline" data-testid="chip-order-consent-missing">{consentLine}</p>}
+          {payMethod === 'wallet' ? (
+            // The wallet buttons charge on their own click — no second button here.
+            <p className="cr-walletnote" data-testid="chip-order-wallet-mode">התשלום בארנק הדיגיטלי מתבצע בלחיצה על כפתור הארנק שלמעלה.</p>
+          ) : (
+            <>
+              <button type="submit" className="cr-submit" disabled={buttonBusy || consentLine !== null}
+                aria-describedby={consentLine ? 'co-consent-line' : undefined} data-testid="chip-order-pay">
+                {buttonBusy ? <Loader2 className="h-[17px] w-[17px] cr-spin" /> : <LockIcon />}
+                {buttonText
+                  ? <span>{buttonText}</span>
+                  : <span>תשלום מאובטח · <b className="cr-num">{total.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b> ₪</span>}
+              </button>
+              {/* What the button waits for — the boxes above it (28/11/2026). */}
+              {consentLine && <p id="co-consent-line" className="cr-consentline" data-testid="chip-order-consent-missing">{consentLine}</p>}
+              <p className="cr-payby">הסליקה מבוצעת באמצעות חברת הסליקה PayPlus.</p>
+            </>
+          )}
+          {helpWhatsappUrl && (
+            <p className="cr-help">
+              <a href={helpWhatsappUrl} target="_blank" rel="noopener noreferrer" data-testid="chip-order-help">
+                <WhatsAppIcon />נתקעת בתשלום? כתבו לנו בוואטסאפ ונעזור
+              </a>
+            </p>
+          )}
         </div>
       </section>
       {receiptByEmail && <p className="cr-foot">הקבלה תישלח למייל לאחר התשלום</p>}

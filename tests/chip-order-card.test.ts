@@ -118,8 +118,9 @@ describe('hostedFieldsCss — the style handed to the card-field frames', () => 
     expect(css).toContain('html body main #hosted-fld::placeholder{');
   });
 
-  it('matches the form\'s digit inputs: Inter 600, tabular digits, the ink and ghost colors, 14px padding', () => {
-    for (const part of ['font-family:Inter,Heebo,Arial,sans-serif', 'font-weight:600', 'font-variant-numeric:tabular-nums', 'color:#1a2233', 'padding:0 14px', 'direction:ltr', 'color:#b4bacb']) {
+  // The placeholder in --cr-soft since 28/11/2026 (stage B: readable, like the form's own fields).
+  it('matches the form\'s digit inputs: Inter 600, tabular digits, the ink and placeholder colors, 14px padding', () => {
+    for (const part of ['font-family:Inter,Heebo,Arial,sans-serif', 'font-weight:600', 'font-variant-numeric:tabular-nums', 'color:#1a2233', 'padding:0 14px', 'direction:ltr', 'color:#8a92a6']) {
       expect(css).toContain(part);
     }
   });

@@ -97,31 +97,35 @@ export interface CardFieldsHandle {
   close(): void;
 }
 
-// The block, as the reference draws it: card number + holder ID, then holder
-// name + expiry + CVV. Both expiry layouts are present — the SDK keeps the one
-// the payment page is configured for and removes the other.
+// The block, as the payment-section reference draws it (28/11/2026,
+// ref/chip-order/payment-section-ref.png): the card number on its own row,
+// then expiry + CVV, then the holder's name + ID (with the line on why the ID
+// is asked for). Both expiry layouts are present — the SDK keeps the one the
+// payment page is configured for and removes the other.
 const CARD_ICON =
   '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path></svg>';
-const REQ = '<span class="cr-req">*</span>';
 const BLOCK_HTML = [
-  '<div class="cr-frow cr-pp-row1">',
-  `<div class="cr-fld cr-cardfld" id="pp-cc-wrap"><span class="cr-lbl">מספר כרטיס ${REQ}</span>${CARD_ICON}`,
+  '<div class="cr-pp-row1">',
+  `<div class="cr-fld cr-cardfld" id="pp-cc-wrap"><span class="cr-lbl">מספר כרטיס</span>${CARD_ICON}`,
   '<div class="cr-hf"><span id="pp-cc" class="cr-hf-ph">0000 0000 0000 0000</span></div></div>',
-  `<div class="cr-fld" id="pp-id-wrap"><label for="pp-id">ת&quot;ז בעל הכרטיס ${REQ}</label>`,
-  '<input id="pp-id" type="text" inputmode="numeric" autocomplete="off" placeholder="9 ספרות" maxlength="9" class="cr-num cr-ltr" disabled>',
-  '<span class="cr-err" data-err="pp-id" hidden></span></div>',
   '</div>',
-  '<div class="cr-paygrid cr-pp-row2">',
-  `<div class="cr-fld" id="pp-name-wrap"><label for="pp-name">שם בעל הכרטיס ${REQ}</label>`,
-  '<input id="pp-name" type="text" autocomplete="cc-name" placeholder="כפי שמופיע על הכרטיס" maxlength="60" disabled>',
-  '<span class="cr-err" data-err="pp-name" hidden></span></div>',
-  `<div class="cr-fld" id="pp-expiry-wrap"><span class="cr-lbl">תוקף ${REQ}</span>`,
+  '<div class="cr-pp-row2">',
+  '<div class="cr-fld" id="pp-expiry-wrap"><span class="cr-lbl">תוקף</span>',
   '<div class="cr-hf"><span id="pp-expiry" class="cr-hf-ph">MM/YY</span></div></div>',
-  `<div class="cr-fld" id="pp-expiry-split-wrap"><span class="cr-lbl">תוקף ${REQ}</span><div class="cr-hf-split">`,
+  '<div class="cr-fld" id="pp-expiry-split-wrap"><span class="cr-lbl">תוקף</span><div class="cr-hf-split">',
   '<div class="cr-hf"><span id="pp-expirym" class="cr-hf-ph">MM</span></div>',
   '<div class="cr-hf"><span id="pp-expiryy" class="cr-hf-ph">YY</span></div></div></div>',
-  `<div class="cr-fld" id="pp-cvv-wrap"><span class="cr-lbl">CVV ${REQ}</span>`,
+  '<div class="cr-fld" id="pp-cvv-wrap"><span class="cr-lbl">CVV</span>',
   '<div class="cr-hf"><span id="pp-cvv" class="cr-hf-ph">•••</span></div></div>',
+  '</div>',
+  '<div class="cr-pp-row3">',
+  '<div class="cr-fld" id="pp-name-wrap"><label for="pp-name">שם בעל הכרטיס</label>',
+  '<input id="pp-name" type="text" autocomplete="cc-name" placeholder="כפי שמופיע על הכרטיס" maxlength="60" disabled>',
+  '<span class="cr-err" data-err="pp-name" hidden></span></div>',
+  '<div class="cr-fld" id="pp-id-wrap"><label for="pp-id">תעודת זהות של בעל הכרטיס</label>',
+  '<input id="pp-id" type="text" inputmode="numeric" autocomplete="off" placeholder="000000000" maxlength="9" class="cr-num cr-ltr" aria-describedby="pp-id-hint" disabled>',
+  '<span class="cr-err" data-err="pp-id" hidden></span>',
+  '<span class="cr-idhint" id="pp-id-hint">נדרש על ידי חברות האשראי בישראל לאימות העסקה.</span></div>',
   '</div>',
   // 3-D Secure needs the holder's phone; it is the order's own, never typed again.
   '<span id="pp-phone-wrap" hidden><input id="pp-phone" type="hidden"></span>',
@@ -132,6 +136,32 @@ const BLOCK_HTML = [
 // offered stays an empty, hidden placeholder.
 const WALLET_HTML = '<span id="pp-googlepay"></span><span id="pp-applepay"></span>';
 const BLOCK_INNER = { __html: BLOCK_HTML };
+
+/** The payment-section icons (28/11/2026), drawn like the reference's. */
+function CardTabIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" />
+    </svg>
+  );
+}
+function WalletTabIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" />
+    </svg>
+  );
+}
+function SmallLock() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+/** Which way the resident pays: the card (default) or a wallet button. */
+export type PayMethod = 'card' | 'wallet';
 const WALLET_INNER = { __html: WALLET_HTML };
 const GOOGLE_PAY_FRAME = 'hsted-Flds--google-pay-iframe';
 const APPLE_PAY_FRAME = 'hsted-Flds--apple-pay-iframe';
@@ -297,6 +327,9 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
     /** Why the row is covered, said under it — the agreement boxes still
      *  missing (28/11/2026). Null = nothing to say. */
     note?: string | null;
+    /** The tab the resident is on (28/11/2026): the form shows its pay
+     *  button only for the card. 'card' whenever no wallet is offered. */
+    onMethod?: (method: PayMethod) => void;
   };
 }>(function PayPlusCardFields({ active, onEvent, wallets }, ref) {
   const box = useRef<HTMLDivElement>(null);
@@ -310,6 +343,14 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
   const typed = useRef({ 'pp-id': '', 'pp-name': '' });
   const [shown, setWallets] = useState<Wallets>(NO_WALLETS);
   const anyWallet = shown.google || shown.apple;
+  // The two tabs (28/11/2026): the wallet tab exists only while the payment
+  // page offers a wallet this device can pay with; without one it is the card.
+  const [picked, setPicked] = useState<PayMethod>('card');
+  const method: PayMethod = wallets && anyWallet ? picked : 'card';
+  const onMethodRef = useRef(wallets?.onMethod);
+  useEffect(() => { onMethodRef.current = wallets?.onMethod; }, [wallets?.onMethod]);
+  useEffect(() => { onMethodRef.current?.(method); }, [method]);
+  const walletNames = [shown.apple && 'Apple Pay', shown.google && 'Google Pay'].filter(Boolean).join(' · ');
 
   useEffect(() => {
     armedRef.current = walletsArmed;
@@ -621,30 +662,59 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
 
   return (
     <div className="cr-ppbox" data-state={active ? 'active' : 'idle'} data-testid="chip-order-card-hosted">
-      {/* The wallet buttons: shown only when the payment page offers one.
-          Not armed = inert and dimmed, under a transparent button of ours
-          (a sibling — inside the inert row it would be inert too). */}
+      {/* The two tabs of the reference (28/11/2026) — native radios, so the
+          arrow keys and a screen reader treat them as one choice. The public
+          page only (the reception window has no wallets). */}
       {wallets && (
-        <div className="cr-wallets-row" data-testid="chip-order-wallets" hidden={!anyWallet}>
-          <div
-            ref={walletBox}
-            className="cr-wallets"
-            inert={!walletsArmed}
-            aria-disabled={walletsArmed ? undefined : true}
-            // Fixed markup, rendered once — see the header: the SDK owns it.
-            dangerouslySetInnerHTML={WALLET_INNER}
-          />
-          {!walletsArmed && (
-            <button type="button" className="cr-wallet-gate" aria-label={CARD_TEXT.walletGate} onClick={wallets.onGate} />
+        <fieldset className="cr-methods" data-testid="chip-order-methods">
+          <legend className="cr-sr">אמצעי תשלום</legend>
+          <label className={`cr-method${method === 'card' ? ' cr-on' : ''}`} data-testid="chip-order-method-card">
+            <input type="radio" name="cr-paymethod" value="card" checked={method === 'card'} onChange={() => setPicked('card')} />
+            <span className="cr-mic"><CardTabIcon /></span>
+            <span className="cr-mtx"><b>כרטיס אשראי</b><small>מזינים כאן, בלי לצאת מהאתר</small></span>
+            <span className="cr-mdot" aria-hidden="true" />
+          </label>
+          {anyWallet && (
+            <label className={`cr-method${method === 'wallet' ? ' cr-on' : ''}`} data-testid="chip-order-method-wallet">
+              <input type="radio" name="cr-paymethod" value="wallet" checked={method === 'wallet'} onChange={() => setPicked('wallet')} />
+              <span className="cr-mic"><WalletTabIcon /></span>
+              <span className="cr-mtx"><b>ארנק דיגיטלי</b><small>{walletNames}</small></span>
+              <span className="cr-mdot" aria-hidden="true" />
+            </label>
+          )}
+        </fieldset>
+      )}
+      {/* The card: one bordered panel. Hidden (never unmounted) on the wallet
+          tab — the processor's frames keep what was typed. */}
+      <div className="cr-cardpanel" hidden={method !== 'card'} data-testid="chip-order-card-panel">
+        <p className="cr-safe"><SmallLock />טופס מאובטח ומוצפן</p>
+        {/* Fixed markup, rendered once — see the header: the SDK owns it. */}
+        <div ref={box} dangerouslySetInnerHTML={BLOCK_INNER} />
+        <p className="cr-secure"><SmallLock />פרטי הכרטיס נשלחים מוצפנים ישירות לחברת הסליקה ואינם עוברים או נשמרים בשרתים שלנו.</p>
+      </div>
+      {/* The wallet buttons: PayPlus draws one only when its payment page
+          offers it. Not armed = inert and dimmed, under a transparent button
+          of ours (a sibling — inside the inert row it would be inert too). */}
+      {wallets && (
+        <div className="cr-walletpanel" hidden={method !== 'wallet'} data-testid="chip-order-wallet-panel">
+          <div className="cr-wallets-row" data-testid="chip-order-wallets">
+            <div
+              ref={walletBox}
+              className="cr-wallets"
+              inert={!walletsArmed}
+              aria-disabled={walletsArmed ? undefined : true}
+              // Fixed markup, rendered once — see the header: the SDK owns it.
+              dangerouslySetInnerHTML={WALLET_INNER}
+            />
+            {!walletsArmed && (
+              <button type="button" className="cr-wallet-gate" aria-label={CARD_TEXT.walletGate} onClick={wallets.onGate} />
+            )}
+          </div>
+          {!walletsArmed && wallets.note && (
+            <p className="cr-consentline" data-testid="chip-order-wallets-consent">{wallets.note}</p>
           )}
         </div>
       )}
-      {wallets && anyWallet && !walletsArmed && wallets.note && (
-        <p className="cr-consentline" data-testid="chip-order-wallets-consent">{wallets.note}</p>
-      )}
-      {anyWallet && <p className="cr-walletsep"><span>{CARD_TEXT.walletDivider}</span></p>}
-      {/* Fixed markup, rendered once — see the header: the SDK owns it. */}
-      <div ref={box} dangerouslySetInnerHTML={BLOCK_INNER} />
     </div>
   );
 });

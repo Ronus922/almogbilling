@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { normalizeLegalContact, type LegalContact } from '@/lib/validation/legalContact';
 import { validatePhone } from '@/lib/validation';
 import { CHIP_RESIDENT_ROLES } from '@/lib/constants/chips';
-import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS } from '@/lib/chipOrders/model';
+import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, HELP_WHATSAPP_RE } from '@/lib/chipOrders/model';
 import { isPickupPersonKey } from '@/lib/chipOrders/pickup';
 import { WHATSAPP_ATTACHMENT_LIMITS, WHATSAPP_MESSAGE_MAX_FILES } from '@/lib/constants/whatsappAttachments';
 import { FINANCE_RECEIPT_LIMITS } from '@/lib/constants/finance';
@@ -642,6 +642,11 @@ export const chipOrderSettingsBodySchema = z.object({
   pickupText: z.string().trim().max(500, 'הטקסט ארוך מדי'),
   termsText: z.string().trim().max(4000, 'הטקסט ארוך מדי'),
   ordersOpen: z.boolean(),
+  // "נתקעת בתשלום?" (28/11/2026): an Israeli mobile, or empty to hide the line.
+  // Optional: a /settings tab opened before it existed saves without it.
+  helpWhatsapp: z.string().trim().transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => v === '' || HELP_WHATSAPP_RE.test(v), 'מספר וואטסאפ לא תקין — נייד ישראלי (05X) או ריק')
+    .optional(),
 });
 
 /** POST /api/chip-orders/test-mode — switch the test mode of /chip-order. */

@@ -156,7 +156,6 @@ export const CARD_TEXT = {
   walletPaying: 'התשלום בארנק הדיגיטלי מתבצע — יש להשלים אותו בחלון שנפתח.',
   /** The transparent button over the wallet row while it may not charge. */
   walletGate: 'השלמת הפרטים לפני תשלום',
-  walletDivider: 'או תשלום בכרטיס אשראי',
   loading: 'פותחים את שדות התשלום המאובטחים…',
   verifying: 'מאמתים את התשלום מול חברת הסליקה…',
   unverified: 'התשלום נשלח, אבל עדיין לא התקבל עליו אישור מחברת הסליקה. אין צורך לשלם שוב — ברגע שיגיע האישור תישלח אליך הודעה. אפשר גם לבדוק שוב בעוד רגע.',
@@ -224,7 +223,7 @@ export function hostedFieldsCss(pageOrigin: string, wide: boolean, withFont = tr
     'html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}',
     'main{display:block;margin:0;padding:0;height:100%}',
     `${FIELD},${FIELD}:disabled{box-sizing:border-box;width:100%;height:100%;margin:0;padding:0 14px;border:0;outline:0;border-radius:0;background:transparent;box-shadow:none;-webkit-appearance:none;appearance:none;direction:ltr;text-align:left;font-family:Inter,Heebo,Arial,sans-serif;font-size:${size}px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:0;line-height:normal;color:#1a2233}`,
-    `${FIELD}::placeholder{color:#b4bacb;font-weight:500;opacity:1}`,
+    `${FIELD}::placeholder{color:#8a92a6;font-weight:500;opacity:1}`,
     `${FIELD}:focus{outline:0;box-shadow:none}`,
   ].join('');
 }
