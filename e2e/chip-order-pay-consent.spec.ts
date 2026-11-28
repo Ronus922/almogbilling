@@ -377,7 +377,7 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.locator('[data-e2e-pp]')).toHaveCount(0);
     // The press shows the missing lease and opens nothing.
     await page.getByTestId('chip-order-pay').click();
-    await expect(row.locator('.cr-err')).toContainText('נדרש לצרף חוזה או הסכם ניהול');
+    await expect(row.locator('.cr-err')).toContainText('אנא צרף חוזה שכירות');
     await page.waitForTimeout(1_000);
     expect(sessions).toHaveLength(0);
     expect(charges).toHaveLength(0);

@@ -111,8 +111,12 @@
   .cr-fld input:disabled, .cr-fld textarea:disabled { background: var(--cr-bg); border-color: var(--cr-border); color: var(--cr-soft); }
   .cr-fld input:disabled::placeholder, .cr-fld textarea:disabled::placeholder { color: var(--cr-ghost); }
   .cr-fld input.cr-ltr { direction: ltr; text-align: start; }
-  /* DESIGN.md error state */
-  .cr-fld .cr-bad, .cr-fld input.cr-bad { border-color: #f87171; background: #fef2f2; }
+  /* DESIGN.md error state. As specific as the input rule above and then some
+     (28/11/2026: at `.cr-fld input.cr-bad` it lost to that rule's two :not()s,
+     and a wrong input never turned pink-red); it stays pink-red while focused. */
+  .cr-fld .cr-bad,
+  .cr-fld input.cr-bad:not([type="checkbox"]):not([type="file"]),
+  .cr-fld textarea.cr-bad { border-color: #f87171; background: #fef2f2; }
   .cr-err { font: 600 12.5px "Heebo", sans-serif; color: #dc2626; }
   /* "חובה — לשם תישלח הקבלה" beside the first row's email while the contact box is ticked. */
   .cr-lblnote { font-weight: 500; color: var(--cr-soft); }
@@ -288,6 +292,17 @@
   /* What the pay button — and the wallet row — still waits for: the agreement
      boxes (28/11/2026). The card is typed before them; only the charge waits. */
   .cr-consentline { margin: 10px 0 0; text-align: center; font: 700 13px/1.5 "Heebo", sans-serif; color: var(--cr-amber-ink); }
+  /* "חסרים פרטים: …" (28/11/2026) — the one line of what the payment still
+     waits for; a press puts the cursor in the first field with a problem. */
+  .cr-missing {
+    display: block; width: 100%; min-height: 44px; margin: 10px 0 0; padding: 8px 12px; border: 0; border-radius: 10px;
+    background: transparent; text-align: center; font: 700 13px/1.5 "Heebo", sans-serif; color: var(--cr-amber-ink);
+    text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer;
+  }
+  .cr-missing:hover { background: var(--cr-amber-soft); }
+  .cr-missing:focus-visible { outline: 2px solid var(--cr-brand); outline-offset: 2px; }
+  /* The error line under a field: in the order the field reads it (a screen reader hears it with the field). */
+  .cr-fld .cr-err, .cr-agrees > .cr-err { display: block; line-height: 1.45; }
 
   /* What went wrong — above the pay button; at the top of the payment section
      for an automatic save that failed (.cr-alert-top). */
@@ -357,7 +372,7 @@
   .cr-hf:focus-within, .cr-hf.cr-hf-focus { background: #fff; border-color: var(--cr-brand); box-shadow: 0 0 0 3px var(--cr-brand-soft); }
   /* The SDK marks a refused field on its frame; DESIGN.md error state on the box. */
   .cr-hf:has(.__payplus_hosted_fields_err_fld) { border-color: #f87171; background: #fef2f2; }
-  .cr-fld input.__payplus_hosted_fields_err_fld { border-color: #f87171; background: #fef2f2; }
+  .cr-fld input.__payplus_hosted_fields_err_fld:not([type="checkbox"]):not([type="file"]) { border-color: #f87171; background: #fef2f2; }
   .cr-hf .__payplus_hosted_fields_item_fld-wrapper { display: block; height: 100%; }
   .cr-hf iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
   .cr-hf span.cr-hf-ph {
@@ -456,6 +471,8 @@
   .cr-agrees { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
   .cr-agrees > .cr-agree { border: 1px solid var(--cr-border); border-radius: 12px; background: #fff; padding: 13px 14px; align-items: center; }
   .cr-agrees > .cr-agree.cr-bad { border-color: #f87171; background: #fef2f2; }
+  /* A box's sentence sits right under its row (the column's gap, less a little). */
+  .cr-agrees > .cr-err { margin-top: -4px; padding-inline: 4px; }
   /* On the wallet tab: the wallet buttons pay — this says so where the pay button was. */
   .cr-walletnote { margin: 0; text-align: center; font: 600 13px/1.6 "Heebo", sans-serif; color: var(--cr-muted); }
   .cr-payby { margin: 10px 0 0; text-align: center; font: 500 12px "Heebo", sans-serif; color: var(--cr-soft); }

@@ -13,6 +13,7 @@ import {
 import { agorot, getCardOrderByToken } from '@/lib/db/chipOrderCard';
 import { uploadChipOrderLease, removeChipOrderLeases } from '@/lib/storage/chipOrderLeaseStorage';
 import { isLeaseError, readLease } from '@/lib/chipOrders/lease';
+import { ORDER_FIELD_TEXT } from '@/lib/chipOrders/formErrors';
 import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, needsLease } from '@/lib/chipOrders/model';
 import { chipOrdersOpen, CHIP_ORDER_PUBLIC_HEADERS as H } from '@/lib/chipOrders/server';
 import { isTestRequest } from '@/lib/chipOrders/testMode';
@@ -78,6 +79,12 @@ const LARGE_BODY_BYTES = 512 * 1024;
 
 const err = (status: number, message: string, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ ok: false, message, ...extra }, { status, headers: H });
+/** A refusal of one field (28/11/2026): besides the message, `issues` in the
+ *  shape of the schema's own — the page shows each under its field. What is
+ *  accepted or refused does not change. */
+type FieldIssue = { path: (string | number)[]; message: string };
+const fieldErr = (status: number, message: string, issues: FieldIssue[], extra: Record<string, unknown> = {}) =>
+  err(status, message, { issues, ...extra });
 
 const tokenBucket = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 24);
 
@@ -123,7 +130,9 @@ export async function POST(req: Request) {
   const updating = o.trackingToken !== undefined;
 
   const phoneE164 = toPortalE164(o.phone);
-  if (!phoneE164 || !phoneE164.startsWith('+9725')) return err(400, 'נדרש מספר טלפון נייד ישראלי.');
+  if (!phoneE164 || !phoneE164.startsWith('+9725')) {
+    return fieldErr(400, 'נדרש מספר טלפון נייד ישראלי.', [{ path: ['phone'], message: ORDER_FIELD_TEXT.mobile }]);
+  }
 
   if (updating) {
     const orderLimit = await checkRateLimit(`chip-order:update:order:${tokenBucket(o.trackingToken!)}`, { max: 150, windowSec: 3600 });
@@ -146,17 +155,27 @@ export async function POST(req: Request) {
   for (const [i, r] of o.rows.entries()) {
     perApartment.set(r.apartment, (perApartment.get(r.apartment) ?? 0) + r.chipsCount);
     const rowPhone = toPortalE164(r.phone);
-    if (!rowPhone) return err(400, `מספר טלפון לא תקין (שורה ${i + 1}).`);
+    if (!rowPhone) return fieldErr(400, `מספר טלפון לא תקין (שורה ${i + 1}).`, [{ path: ['rows', i, 'phone'], message: ORDER_FIELD_TEXT.phone }]);
     rowPhones.push(rowPhone);
     if (needsLease(r.role)) {
-      if (!r.leaseEndDate) return err(400, `נדרש תאריך סיום חוזה (שורה ${i + 1}).`);
-      if (r.leaseEndDate < today) return err(400, `תאריך סיום החוזה כבר עבר (שורה ${i + 1}).`);
+      if (!r.leaseEndDate) {
+        return fieldErr(400, `נדרש תאריך סיום חוזה (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseEndDate'], message: ORDER_FIELD_TEXT.leaseEnd }]);
+      }
+      if (r.leaseEndDate < today) {
+        return fieldErr(400, `תאריך סיום החוזה כבר עבר (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseEndDate'], message: ORDER_FIELD_TEXT.leaseEndPast }]);
+      }
       const file = form.get(`lease_${i}`);
-      if (continuing && !(file instanceof File) && !(updating && r.leaseKey)) return err(400, `נדרש לצרף חוזה או הסכם ניהול (שורה ${i + 1}).`);
+      if (continuing && !(file instanceof File) && !(updating && r.leaseKey)) {
+        return fieldErr(400, `נדרש לצרף חוזה או הסכם ניהול (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseKey'], message: ORDER_FIELD_TEXT.lease }]);
+      }
     }
   }
-  for (const count of perApartment.values()) {
-    if (count > CHIP_ORDER_LIMITS.maxChipsPerApartment) return err(400, CHIP_ORDER_APT_LIMIT_MESSAGE);
+  for (const [apartment, count] of perApartment) {
+    if (count > CHIP_ORDER_LIMITS.maxChipsPerApartment) {
+      // Under the quantity of every row of that apartment.
+      const rows = o.rows.flatMap((r, i) => (r.apartment === apartment ? [i] : []));
+      return fieldErr(400, CHIP_ORDER_APT_LIMIT_MESSAGE, rows.map((i) => ({ path: ['rows', i, 'chipsCount'], message: CHIP_ORDER_APT_LIMIT_MESSAGE })));
+    }
   }
   const hasRenter = o.rows.some((r) => needsLease(r.role));
 
@@ -169,11 +188,15 @@ export async function POST(req: Request) {
       continue;
     }
     const read = await readLease(file);
-    if (isLeaseError(read)) return err(400, `${read.error} (שורה ${i + 1}).`);
+    if (isLeaseError(read)) return fieldErr(400, `${read.error} (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseKey'], message: read.error }]);
     leases.push(read);
   }
   const leaseBytes = leases.reduce((sum, l) => sum + (l?.bytes.byteLength ?? 0), 0);
-  if (leaseBytes > CHIP_ORDER_LIMITS.maxLeaseBytesTotal) return err(413, 'הקבצים גדולים מדי. אפשר לצרף עד 40MB בהזמנה אחת.');
+  if (leaseBytes > CHIP_ORDER_LIMITS.maxLeaseBytesTotal) {
+    // Under the last renter row that sent a file (where the page shows it too).
+    const last = leases.map((l, i) => (l ? i : -1)).filter((i) => i >= 0).pop() ?? 0;
+    return fieldErr(413, 'הקבצים גדולים מדי. אפשר לצרף עד 40MB בהזמנה אחת.', [{ path: ['rows', last, 'leaseKey'], message: ORDER_FIELD_TEXT.leaseTotal }]);
+  }
 
   const baseRows = o.rows.map((r, i) => ({
     role: r.role,
