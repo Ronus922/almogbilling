@@ -1,204 +1,243 @@
 'use client';
 
-import { History, KeyRound, Search, UserX } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { ChipMatchType, ChipOrderRef, ChipResidentRole, ChipWithHolder } from '@/lib/types/chips';
+import type { ChipOrderRef, ChipWithHolder } from '@/lib/types/chips';
 import { ChipOrderNotesText } from './ChipOrderNotes';
-import { CHIP_STATUS_LABEL, CHIP_TYPE_LABEL, RESIDENT_ROLE_LABEL } from '@/lib/constants/chips';
+import { CHIP_STATUS_LABEL, CHIP_TYPE_LABEL, RESIDENT_ROLE_SHORT } from '@/lib/constants/chips';
 import { resolveChipHolder } from '@/lib/chips/holder';
+import { chipLeaseState, leaseDateLabel, leaseStateText, type ChipLeaseState } from '@/lib/chips/lease';
 
-// Chips-skin table (declared exception — extended from the ref palette; the
-// ref covers only the issue window). Structure follows DESIGN.md §28.9
-// CSS-grid; colors/typography follow /var/billing-proof/whatsapp-broadcast/Chip.md.
-// THE HOLDER IS THE PRIMARY COLUMN — apartment + role sit beneath the name.
-// מחזיק · מספר צ׳יפ · סוג · סטטוס · הונפק · מנפיק · הערות
-// "הערות" (28/11/2026, Ronen): the three notes of the chip's order as text —
-// they stay in view after the pickup, when the order has left the Orders tab.
-const COLS = 'grid-cols-[1.7fr_1.25fr_0.7fr_1fr_0.8fr_0.85fr_2fr]';
+// The chips tab as a PLAIN, ORDERED table (28/11/2026, Ronen: "less tags and
+// decoration, more order; no scrolling inside the table, ever"). One fact per
+// column, right to left:
+//   דירה · מחזיק הצ׳יפ · סוג מחזיק · מספר צ׳יפ · סוג צ׳יפ · צ׳יפים למחזיק ·
+//   סטטוס · הונפק · סיום שכירות · הזמנה · מנפיק · הערות
+// Only the status is a coloured tag; everything else is text, and no cell
+// holds an icon but the notes' opener (the notes text itself).
+//
+// NO SCROLL BOX. Until 28/11/2026 the table sat in its own scroll box
+// (overflow-x-auto — which makes overflow-y auto too) with a minimum width.
+// Reproduced on order 1039's rows at 1280, 1440 and 1570px: the box was 1px
+// taller inside than outside (scrollHeight 276 vs 275) — the enlarged hit area
+// of the last row's order link (::after, 13px above and below) reached 1px
+// under it — so on a screen with classic scrollbars (Windows) a scrollbar
+// stood beside a table of three rows; headless browsers hide scrollbars, and
+// the old check measured the width only. Now the table is part of the page:
+// there is no scroll box at all, no hit area reaches out of its cell, every track is a share of the row with a floor of
+// zero — minmax(0, fr), never a bare fr, whose floor is its content — so no
+// value can push the row wider than the card, and a long value wraps (the
+// notes: one line, cut with an ellipsis; a tap opens them in full). Where the
+// card is narrower than the table needs (760px — a phone, a narrow window
+// with the menu panel open) each chip is a simple card with the same facts in
+// the same order. Both follow the card's width (a container query).
 
-// Role badge tones — mapped from the ref tone families (§ role cards).
-const ROLE_PILL: Record<ChipResidentRole, string> = {
-  owner: 'bg-[var(--chip-brand-soft)] text-[var(--chip-brand-ink)]',
-  tenant: 'bg-[var(--chip-violet-soft)] text-[var(--chip-violet-ink)]',
-  operator: 'bg-[var(--chip-amber-soft)] text-[var(--chip-amber-ink)]',
-  staff: 'bg-[var(--chip-hover)] text-[var(--chip-ink-muted)]',
-  other: 'bg-[var(--chip-hover)] text-[var(--chip-ink-muted)]',
-};
+/** The tracks, in the order of the columns. Two have a floor of their own: the
+ *  status tag (a single word in a pill) and the issue date (no break in it). */
+const COLS =
+  'grid-cols-[minmax(0,0.6fr)_minmax(0,1.5fr)_minmax(0,0.65fr)_minmax(0,0.9fr)_minmax(0,0.75fr)_minmax(0,0.6fr)_minmax(70px,0.8fr)_minmax(62px,0.75fr)_minmax(0,0.95fr)_minmax(0,0.55fr)_minmax(0,0.9fr)_minmax(0,1.6fr)]';
 
-const MATCH_LABEL: Record<ChipMatchType, string> = {
-  chip_number: 'מספר צ׳יפ',
-  apartment: 'דירה',
-  holder_name: 'שם דייר',
-};
+export type ChipSortKey = 'apartment' | 'holder' | 'issued' | 'lease';
+export interface ChipSort { key: ChipSortKey; dir: 'asc' | 'desc' }
+
+const HEAD = 'text-[12px] font-bold leading-[1.3] text-[var(--chip-ink-soft)] text-start';
+const CELL = 'min-w-0 text-[13px] font-medium leading-[1.35] text-[var(--chip-ink)] [overflow-wrap:anywhere]';
+
+const DATE = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: '2-digit' });
+function issuedLabel(value: string): string {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : DATE.format(d);
+}
 
 function Dash() {
   return <span className="text-[var(--chip-ink-ghost)]">—</span>;
 }
 
-function RolePill({ role }: { role: ChipResidentRole }) {
+/** The ONE coloured tag of the table. */
+export function ChipStatusTag({ status }: { status: ChipWithHolder['status'] }) {
+  const active = status === 'active';
   return (
     <span
+      data-testid="chips-status-tag"
       className={cn(
-        'inline-flex h-[20px] items-center rounded-[6px] px-2 text-[11px] font-bold',
-        ROLE_PILL[role],
+        'inline-flex h-[22px] items-center whitespace-nowrap rounded-[6px] px-2 text-[11.5px] font-bold',
+        active ? 'bg-[var(--chip-green-soft)] text-[var(--chip-green-ink)]' : 'bg-[var(--chip-red-soft)] text-[var(--chip-red-ink)]',
       )}
     >
-      {RESIDENT_ROLE_LABEL[role]}
+      {CHIP_STATUS_LABEL[status]}
     </span>
   );
 }
 
-/** "לא במרשם" — snapshot-role holders (other/staff) have no registry row. */
-function NotInRegistryBadge() {
+/** "סיום שכירות": the date, or what needs doing — coloured TEXT (amber / red),
+ *  never a tag. The date stays under the words. */
+export function ChipLeaseCell({ state }: { state: ChipLeaseState }) {
+  if (state.kind === 'none') return <Dash />;
+  const text = leaseStateText(state);
+  const date = state.kind === 'soon' || state.kind === 'ended' ? leaseDateLabel(state.date) : null;
   return (
-    <span className="inline-flex h-[20px] items-center gap-1 rounded-[6px] border border-dashed border-[var(--chip-border-strong)] bg-[var(--chip-panel-alt)] px-2 text-[11px] font-bold text-[var(--chip-ink-soft)]">
-      <UserX className="h-3 w-3" />
-      לא במרשם
-    </span>
-  );
-}
-
-/** Live registry name differs from the issuance snapshot — tooltip, not error. */
-function NameChangedHint({ issuedAs }: { issuedAs: string }) {
-  return (
-    <span
-      title={`הונפק בשם: ${issuedAs}`}
-      className="inline-grid h-[18px] w-[18px] shrink-0 cursor-help place-items-center rounded-full bg-[var(--chip-amber-soft)] text-[var(--chip-amber-ink)]"
-    >
-      <History className="h-3 w-3" />
-    </span>
-  );
-}
-
-/** Match-type badge — why this row surfaced in a search (rule 4). */
-function MatchBadge({ type }: { type: ChipMatchType }) {
-  return (
-    <span className="inline-flex h-[20px] items-center rounded-[6px] border border-[var(--chip-brand-border)] bg-[var(--chip-brand-soft)] px-2 text-[10.5px] font-bold text-[var(--chip-brand-ink)]">
-      {MATCH_LABEL[type]}
-    </span>
-  );
-}
-
-/** Chip number in the ref's tag anatomy: mono, green when active, RED dashed +
- *  line-through when inactive ("צ׳יפ שהונפק לא נמחק" — only toggled). */
-function ChipNumberTag({ chip }: { chip: ChipWithHolder }) {
-  const active = chip.status === 'active';
-  return (
-    <span
-      className={cn(
-        'inline-flex h-[30px] items-center rounded-[9px] border px-[10px]',
-        active
-          ? 'border-[var(--chip-green-border)] bg-[var(--chip-green-soft)]'
-          : 'border-dashed border-[var(--chip-red-border)] bg-[var(--chip-red-soft)]',
-      )}
-    >
+    <span className="flex min-w-0 flex-col" data-testid="chips-row-lease" data-lease={state.kind}>
       <span
         className={cn(
-          'chip-num text-[13.5px] font-semibold tracking-[0.02em]',
-          active
-            ? 'text-[var(--chip-green-ink)]'
-            : 'text-[var(--chip-red-ink)] line-through decoration-[var(--chip-red-border)]',
+          'chip-num',
+          state.kind === 'plain' && 'text-[var(--chip-ink)]',
+          (state.kind === 'soon' || state.kind === 'missing') && 'font-bold text-amber-700',
+          state.kind === 'ended' && 'font-bold text-red-700',
         )}
       >
-        {chip.chip_number}
+        {text}
       </span>
+      {date && <span className="chip-num text-[11.5px] text-[var(--chip-ink-soft)]">{date}</span>}
     </span>
   );
 }
 
-function TypePill({ chip }: { chip: ChipWithHolder }) {
-  const app = chip.chip_type === 'app';
+/** The order the chip was issued for — its number; for a viewer who may open
+ *  windows, a link to the order's window (a delivered order lives on here). */
+function OrderCell({ order, onOpen }: { order: ChipOrderRef | null | undefined; onOpen?: (order: ChipOrderRef) => void }) {
+  if (!order) return <Dash />;
+  if (!onOpen) {
+    return <span className="chip-num" data-testid="chips-row-order-number">{order.order_number}</span>;
+  }
   return (
-    <span
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onOpen(order); }}
+      title={`פתיחת חלון הזמנה ${order.order_number}`}
+      aria-label={`פתיחת חלון הזמנה ${order.order_number}`}
+      data-testid="chips-row-order-link"
+      className="chip-num inline-flex min-h-11 cursor-pointer items-center rounded-[4px] font-bold text-[var(--chip-brand-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)]"
+    >
+      {order.order_number}
+    </button>
+  );
+}
+
+/** The holder's name (a button — the holder's own panel) and, quietly under it,
+ *  the registry's name where it differs. */
+function HolderCell({ chip, onHolderClick, nameClass }: { chip: ChipWithHolder; onHolderClick: (chip: ChipWithHolder) => void; nameClass: string }) {
+  const holder = resolveChipHolder(chip);
+  return (
+    <span className="flex min-w-0 flex-col">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onHolderClick(chip); }}
+        data-testid="chips-row-holder"
+        className={cn('min-h-8 cursor-pointer self-start rounded-[4px] text-start font-bold text-[var(--chip-ink)] [overflow-wrap:anywhere] hover:text-[var(--chip-brand)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)]', nameClass)}
+      >
+        {holder.name}
+      </button>
+      {holder.registry_name && (
+        <span className="text-[11.5px] font-medium text-[var(--chip-ink-soft)] [overflow-wrap:anywhere]" data-testid="chips-row-registry">
+          במרשם: {holder.registry_name}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function SortHead({
+  label, sortKey, sort, onSort,
+}: { label: string; sortKey: ChipSortKey; sort: ChipSort | null; onSort: (key: ChipSortKey) => void }) {
+  const on = sort?.key === sortKey;
+  const Icon = !on ? ArrowUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <span role="columnheader" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="min-w-0">
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        data-testid={`chips-sort-${sortKey}`}
+        className={cn(HEAD, 'inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-[4px] hover:text-[var(--chip-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)]', on && 'text-[var(--chip-ink)]')}
+      >
+        {label}
+        <Icon className={cn('h-3.5 w-3.5 shrink-0', !on && 'opacity-40')} aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+function Head({ children }: { children: string }) {
+  return <span role="columnheader" className={cn(HEAD, 'min-w-0')}>{children}</span>;
+}
+
+/** One chip as a card (a narrow card / a phone): the same facts, in the same
+ *  order, label and value. */
+function ChipCard({
+  chip, lease, onRowClick, onHolderClick, onOrderOpen,
+}: {
+  chip: ChipWithHolder;
+  lease: ChipLeaseState;
+  onRowClick?: (chip: ChipWithHolder) => void;
+  onHolderClick: (chip: ChipWithHolder) => void;
+  onOrderOpen?: (order: ChipOrderRef) => void;
+}) {
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: 'דירה', value: <span className="chip-num">{chip.apartment_number}</span> },
+    { label: 'מחזיק הצ׳יפ', value: <HolderCell chip={chip} onHolderClick={onHolderClick} nameClass="text-[14px]" /> },
+    { label: 'סוג מחזיק', value: RESIDENT_ROLE_SHORT[chip.resident_role] ?? chip.resident_role },
+    { label: 'מספר צ׳יפ', value: <span className="chip-num">{chip.chip_number}</span> },
+    { label: 'סוג צ׳יפ', value: CHIP_TYPE_LABEL[chip.chip_type] },
+    { label: 'צ׳יפים למחזיק', value: <span className="chip-num">{chip.holder_chip_count}</span> },
+    { label: 'סטטוס', value: <ChipStatusTag status={chip.status} /> },
+    { label: 'הונפק', value: <span className="chip-num">{issuedLabel(chip.issued_at)}</span> },
+    { label: 'סיום שכירות', value: <ChipLeaseCell state={lease} /> },
+    { label: 'הזמנה', value: <OrderCell order={chip.order_ref} onOpen={onOrderOpen} /> },
+    { label: 'מנפיק', value: chip.issued_by_name || <Dash /> },
+    {
+      label: 'הערות',
+      value: (chip.order_ref && <ChipOrderNotesText notes={chip.order_ref} testId="chips-card-notes" />) || <Dash />,
+    },
+  ];
+  return (
+    <div
+      data-testid="chips-card"
+      onClick={onRowClick ? () => onRowClick(chip) : undefined}
       className={cn(
-        'inline-flex h-[22px] items-center rounded-[6px] px-2 text-[11px] font-bold',
-        app
-          ? 'bg-[var(--chip-brand-soft)] text-[var(--chip-brand-ink)]'
-          : 'bg-[var(--chip-amber-soft)] text-[var(--chip-amber-ink)]',
+        'rounded-[13px] border border-[var(--chip-border)] bg-[var(--chip-panel)] p-4',
+        lease.kind === 'ended' && 'bg-red-50/80',
+        onRowClick && 'cursor-pointer hover:bg-[var(--chip-hover)]',
       )}
     >
-      {CHIP_TYPE_LABEL[chip.chip_type]}
-    </span>
+      <dl className="grid grid-cols-[minmax(84px,auto)_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
+        {facts.map((f) => (
+          <div key={f.label} className="contents">
+            <dt className="text-[12px] font-bold text-[var(--chip-ink-soft)]">{f.label}</dt>
+            <dd className={cn(CELL, 'flex min-h-6 items-center')}>{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
-
-function StatusPill({ chip }: { chip: ChipWithHolder }) {
-  const active = chip.status === 'active';
-  return (
-    <span
-      className={cn(
-        'inline-flex h-[22px] items-center gap-[5px] rounded-[6px] px-2 text-[11px] font-bold',
-        active
-          ? 'bg-[var(--chip-green-soft)] text-[var(--chip-green-ink)]'
-          : 'bg-[var(--chip-red-soft)] text-[var(--chip-red-ink)]',
-      )}
-    >
-      <span
-        className={cn(
-          'h-[6px] w-[6px] rounded-full',
-          active ? 'bg-[var(--chip-green)]' : 'bg-[var(--chip-red)]',
-        )}
-      />
-      {CHIP_STATUS_LABEL[chip.status]}
-    </span>
-  );
-}
-
-/** The order a chip was issued for (27/11/2026, Ronen): a delivered order
- *  leaves the Orders tab and lives on here — its number opens the order's
- *  window (as its Orders-tab row did; for a viewer who may open windows). Its
- *  notes have their own column since 28/11/2026 (ChipOrderNotesText). */
-function ChipOrderLink({ order, onOpen }: { order: ChipOrderRef; onOpen?: (order: ChipOrderRef) => void }) {
-  const label = <>הזמנה <span className="chip-num">{order.order_number}</span></>;
-  return (
-    <span className="flex min-w-0 items-center gap-1" data-testid="chips-row-order">
-      {onOpen ? (
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); onOpen(order); }}
-          title={`פתיחת חלון הזמנה ${order.order_number}`}
-          data-testid="chips-row-order-link"
-          className="relative inline-flex items-center rounded-[4px] text-[12.5px] font-bold text-[var(--chip-brand-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)] after:absolute after:-inset-x-2 after:-inset-y-[13px] after:content-['']"
-        >
-          {label}
-        </button>
-      ) : (
-        <span className="text-[12.5px] font-semibold text-[var(--chip-ink-muted)]" data-testid="chips-row-order-number">{label}</span>
-      )}
-    </span>
-  );
-}
-
-function formatDate(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('he-IL', {
-    timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric',
-  });
-}
-
-const HEAD_CELL = 'text-[12.5px] font-bold text-[var(--chip-ink-soft)]';
 
 export function ChipsTable({
   items,
   loading,
   searchTerm,
+  today,
+  sort,
+  onSort,
   onRowClick,
   onHolderClick,
-  onHolderFilter,
   onOrderOpen,
 }: {
+  /** The rows of THIS page, already filtered and sorted. */
   items: ChipWithHolder[];
   loading: boolean;
-  /** Non-empty while a search is active — switches the empty state + shows match badges. */
+  /** Non-empty while a search is active — switches the empty state. */
   searchTerm: string;
+  /** Today in Israel (YYYY-MM-DD) — what the lease cell counts from. */
+  today: string;
+  /** null = the server's order (newest issue first; while searching, the best
+   *  match first). */
+  sort: ChipSort | null;
+  onSort: (key: ChipSortKey) => void;
   /** Row click → the issue window of the chip's apartment (the ONLY place chips
    *  are managed). Absent for view-only users: rows are then inert. */
   onRowClick?: (chip: ChipWithHolder) => void;
   /** Click on the holder NAME — opens the holder view (name → numbers). */
   onHolderClick: (chip: ChipWithHolder) => void;
-  /** Click on the "N צ׳יפים" pill — filters the table to that person. */
-  onHolderFilter: (chip: ChipWithHolder) => void;
   /** Click on a chip's order number — the order's window. Absent: the number
    *  is plain text (no chips:edit, as the rows). */
   onOrderOpen?: (order: ChipOrderRef) => void;
@@ -225,171 +264,82 @@ export function ChipsTable({
             אין תוצאות עבור „{searchTerm}”
           </p>
           <p className="text-[13px] font-medium text-[var(--chip-ink-soft)]">
-            נסה מספר דירה או שם דייר — החיפוש מכסה מספרי צ׳יפ, דירות ושמות מכל הסטטוסים
+            נסה מספר דירה או שם — החיפוש מכסה מספרי צ׳יפ, דירות, שמות בעלי הצ׳יפ ושמות המרשם, מכל הסטטוסים
           </p>
         </div>
       );
     }
     return (
       <div className="p-12 text-center text-sm text-[var(--chip-ink-soft)]">
-        אין צ׳יפים עדיין. הנפקת צ׳יפ ראשון תאכלס את הטבלה.
+        אין צ׳יפים להצגה.
       </div>
     );
   }
 
+  // The "issued" header shows the server's order as its own when no column was picked.
+  const shownSort: ChipSort | null = sort ?? (searchTerm ? null : { key: 'issued', dir: 'desc' });
+  const leases = items.map((c) => chipLeaseState(c, today));
+
   return (
-    <>
-      {/* Desktop — CSS grid */}
-      <div className="hidden overflow-x-auto sm:block">
-        <div className="min-w-[880px]" data-testid="chips-table">
-          {/* head */}
-          <div className={cn('grid items-center gap-3 border-b border-[var(--chip-border)] bg-[var(--chip-panel-alt)] px-6 py-[13px]', COLS)}>
-            <span className={cn(HEAD_CELL, 'text-start')}>מחזיק</span>
-            <span className={cn(HEAD_CELL, 'text-start')}>מספר צ׳יפ</span>
-            <span className={cn(HEAD_CELL, 'text-center')}>סוג</span>
-            <span className={cn(HEAD_CELL, 'text-center')}>סטטוס</span>
-            <span className={cn(HEAD_CELL, 'text-center')}>הונפק</span>
-            <span className={cn(HEAD_CELL, 'text-center')}>מנפיק</span>
-            <span className={cn(HEAD_CELL, 'text-start')}>הערות</span>
-          </div>
-
-          {/* rows */}
-          {items.map((c) => {
-            const holder = resolveChipHolder(c);
-            return (
-              <div
-                key={c.id}
-                data-testid="chips-row"
-                onClick={onRowClick ? () => onRowClick(c) : undefined}
-                className={cn(
-                  'grid min-h-[58px] items-center gap-3 border-b border-[var(--chip-border)] px-6 py-[12px] transition-colors last:border-0',
-                  onRowClick && 'cursor-pointer hover:bg-[var(--chip-hover)]',
-                  COLS,
-                )}
-              >
-                {/* PRIMARY — holder name; apartment + role beneath (product rule) */}
-                <span className="flex min-w-0 flex-col gap-[3px]">
-                  <span className="flex min-w-0 items-center gap-[7px]">
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); onHolderClick(c); }}
-                      className="truncate text-start text-[14.5px] font-bold text-[var(--chip-ink)] underline-offset-2 hover:text-[var(--chip-brand)] hover:underline"
-                    >
-                      {holder.name}
-                    </button>
-                    {holder.name_changed_since_issue && holder.issued_as_name && (
-                      <NameChangedHint issuedAs={holder.issued_as_name} />
-                    )}
-                    {c.holder_chip_count > 1 && (
-                      <button
-                        type="button"
-                        title="סנן את הטבלה לצ׳יפים של מחזיק זה"
-                        onClick={(e) => { e.stopPropagation(); onHolderFilter(c); }}
-                        className="inline-flex h-[20px] shrink-0 items-center rounded-[6px] border border-[var(--chip-brand-border)] bg-[var(--chip-brand-soft)] px-2 text-[11px] font-bold text-[var(--chip-brand-ink)] transition-colors hover:bg-[var(--chip-brand)] hover:text-white"
-                      >
-                        {c.holder_chip_count} צ׳יפים
-                      </button>
-                    )}
-                  </span>
-                  <span className="flex min-w-0 items-center gap-[6px]">
-                    <span className="text-[12.5px] font-semibold text-[var(--chip-ink-muted)]">
-                      דירה {c.apartment_number}
-                    </span>
-                    <RolePill role={c.resident_role} />
-                    {!holder.is_registry_linked && <NotInRegistryBadge />}
-                  </span>
-                </span>
-
-                <span className="flex min-w-0 flex-col items-start gap-[3px]">
-                  <ChipNumberTag chip={c} />
-                  {c.order_ref && <ChipOrderLink order={c.order_ref} onOpen={onOrderOpen} />}
-                  {searchTerm && c.match_type && <MatchBadge type={c.match_type} />}
-                </span>
-
-                <span className="flex justify-center">
-                  <TypePill chip={c} />
-                </span>
-
-                <span className="flex justify-center">
-                  <StatusPill chip={c} />
-                </span>
-
-                <span className="chip-num text-center text-[13px] text-[var(--chip-ink-muted)]">
-                  {formatDate(c.issued_at)}
-                </span>
-
-                <span className="truncate text-center text-[13.5px] font-medium text-[var(--chip-ink-muted)]">
-                  {c.issued_by_name || <Dash />}
-                </span>
-
-                <span className="flex min-w-0" data-testid="chips-row-notes-cell">
-                  {(c.order_ref && <ChipOrderNotesText notes={c.order_ref} testId="chips-row-notes" />) || <Dash />}
-                </span>
-              </div>
-            );
-          })}
+    <div className="@container">
+      {/* Table — from a 760px card */}
+      <div role="table" aria-label="צ׳יפים" className="hidden @min-[760px]:block" data-testid="chips-table">
+        <div role="row" className={cn('grid items-center gap-x-2 border-b border-[var(--chip-border)] bg-[var(--chip-panel-alt)] px-4 py-1', COLS)}>
+          <SortHead label="דירה" sortKey="apartment" sort={shownSort} onSort={onSort} />
+          <SortHead label="מחזיק הצ׳יפ" sortKey="holder" sort={shownSort} onSort={onSort} />
+          <Head>סוג מחזיק</Head>
+          <Head>מספר צ׳יפ</Head>
+          <Head>סוג צ׳יפ</Head>
+          <Head>צ׳יפים למחזיק</Head>
+          <Head>סטטוס</Head>
+          <SortHead label="הונפק" sortKey="issued" sort={shownSort} onSort={onSort} />
+          <SortHead label="סיום שכירות" sortKey="lease" sort={shownSort} onSort={onSort} />
+          <Head>הזמנה</Head>
+          <Head>מנפיק</Head>
+          <Head>הערות</Head>
         </div>
-      </div>
 
-      {/* Mobile — stacked entity cards (structure per DESIGN.md §9b, ref tones) */}
-      <div className="space-y-2 p-4 sm:hidden">
-        {items.map((c) => {
-          const holder = resolveChipHolder(c);
-          // A chip of an order: its order line sits under the card's button
-          // (a button cannot hold the order link), inside the same card.
-          const card = (
-            <button
+        {items.map((c, i) => {
+          const lease = leases[i];
+          return (
+            <div
               key={c.id}
-              type="button"
-              disabled={!onRowClick}
+              role="row"
+              data-testid="chips-row"
+              data-lease={lease.kind}
               onClick={onRowClick ? () => onRowClick(c) : undefined}
               className={cn(
-                'flex w-full items-center gap-3 p-4 text-start transition-colors',
-                c.order_ref ? 'rounded-t-[13px]' : 'rounded-[13px] border border-[var(--chip-border)] bg-[var(--chip-panel)]',
-                onRowClick && 'cursor-pointer hover:bg-[var(--chip-hover)]',
+                'grid min-h-[52px] items-center gap-x-2 border-b border-[var(--chip-border)] px-4 py-1.5 transition-colors last:border-0',
+                lease.kind === 'ended' && 'bg-red-50/80',
+                onRowClick && (lease.kind === 'ended' ? 'cursor-pointer hover:bg-red-100/70' : 'cursor-pointer hover:bg-[var(--chip-hover)]'),
+                COLS,
               )}
             >
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-[var(--chip-violet-soft)] text-[var(--chip-violet)]">
-                <KeyRound className="h-[18px] w-[18px]" />
+              <span role="cell" className={cn(CELL, 'chip-num font-bold')}>{c.apartment_number}</span>
+              <span role="cell" className={CELL}><HolderCell chip={c} onHolderClick={onHolderClick} nameClass="text-[13.5px]" /></span>
+              <span role="cell" className={CELL}>{RESIDENT_ROLE_SHORT[c.resident_role] ?? c.resident_role}</span>
+              <span role="cell" className={cn(CELL, 'chip-num')} data-testid="chips-row-number">{c.chip_number}</span>
+              <span role="cell" className={CELL}>{CHIP_TYPE_LABEL[c.chip_type]}</span>
+              <span role="cell" className={cn(CELL, 'chip-num')} data-testid="chips-row-count">{c.holder_chip_count}</span>
+              <span role="cell" className={CELL}><ChipStatusTag status={c.status} /></span>
+              <span role="cell" className={cn(CELL, 'chip-num text-[var(--chip-ink-muted)]')}>{issuedLabel(c.issued_at)}</span>
+              <span role="cell" className={CELL}><ChipLeaseCell state={lease} /></span>
+              <span role="cell" className={CELL}><OrderCell order={c.order_ref} onOpen={onOrderOpen} /></span>
+              <span role="cell" className={cn(CELL, 'text-[var(--chip-ink-muted)]')}>{c.issued_by_name || <Dash />}</span>
+              <span role="cell" className={cn(CELL, 'flex')} data-testid="chips-row-notes-cell">
+                {(c.order_ref && <ChipOrderNotesText notes={c.order_ref} testId="chips-row-notes" />) || <Dash />}
               </span>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-[15px] font-bold text-[var(--chip-ink)]">
-                    {holder.name}
-                  </span>
-                  {c.holder_chip_count > 1 && (
-                    <span className="inline-flex h-[20px] shrink-0 items-center rounded-[6px] bg-[var(--chip-brand-soft)] px-2 text-[11px] font-bold text-[var(--chip-brand-ink)]">
-                      {c.holder_chip_count} צ׳יפים
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-[6px]">
-                  <ChipNumberTag chip={c} />
-                  <span className="text-[12.5px] font-semibold text-[var(--chip-ink-muted)]">
-                    דירה {c.apartment_number}
-                  </span>
-                  <RolePill role={c.resident_role} />
-                  {!holder.is_registry_linked && <NotInRegistryBadge />}
-                  {searchTerm && c.match_type && <MatchBadge type={c.match_type} />}
-                </div>
-              </div>
-
-              <StatusPill chip={c} />
-            </button>
-          );
-          if (!c.order_ref) return card;
-          return (
-            <div key={c.id} className="rounded-[13px] border border-[var(--chip-border)] bg-[var(--chip-panel)]" data-testid="chips-card">
-              {card}
-              <div className="flex min-h-11 flex-col items-start gap-1 border-t border-[var(--chip-border)] px-4 py-2">
-                <ChipOrderLink order={c.order_ref} onOpen={onOrderOpen} />
-                <ChipOrderNotesText notes={c.order_ref} testId="chips-card-notes" />
-              </div>
             </div>
           );
         })}
       </div>
-    </>
+
+      {/* Cards — a card narrower than 760px */}
+      <div className="space-y-2 p-4 @min-[760px]:hidden" data-testid="chips-cards">
+        {items.map((c, i) => (
+          <ChipCard key={c.id} chip={c} lease={leases[i]} onRowClick={onRowClick} onHolderClick={onHolderClick} onOrderOpen={onOrderOpen} />
+        ))}
+      </div>
+    </div>
   );
 }

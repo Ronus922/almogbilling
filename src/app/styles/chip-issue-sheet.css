@@ -425,6 +425,17 @@
   .ci-linkbtn::after { content: ""; position: absolute; inset: -13px -5px; }
   .ci-linkbtn:hover { color: var(--ci-brand-dark); text-decoration: underline; }
   .ci-upl.ci-dis, .ci-linkbtn.ci-dis, .ci-linkbtn:disabled { opacity: .5; cursor: default; pointer-events: none; }
+  /* "הארכת שכירות" (28/11/2026): the inline form under a renter's lease. */
+  .ci-leaseext { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--ci-border); border-radius: 12px; background: var(--ci-field); }
+  .ci-leaseext .ci-leasegrid { margin-top: 0; }
+  .ci-leaseext-actions { display: flex; align-items: center; gap: 16px; }
+  .ci-extsave {
+    min-height: 44px; padding-inline: 18px; border: 0; border-radius: 10px; background: var(--ci-brand); color: #fff;
+    font: 700 13.5px "Heebo", sans-serif; cursor: pointer;
+  }
+  .ci-extsave:disabled { opacity: .5; cursor: default; }
+  /* The registry's name of the role, when the holder's differs — quiet, no colour (28/11/2026). */
+  .ci-regname { font: 600 12px "Heebo", sans-serif; color: var(--ci-soft); overflow-wrap: anywhere; }
 
   /* The amount of the save — the public page's breakdown and total bar. */
   .ci-brk { border: 1px solid var(--ci-border); border-radius: 12px; background: #fff; overflow: hidden; }

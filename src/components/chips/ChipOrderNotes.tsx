@@ -112,10 +112,11 @@ export function ChipOrderNotesIcon({ notes, testId = 'chip-order-notes' }: { not
 
 /**
  * The notes as text (28/11/2026, Ronen — a chip of an order keeps them in
- * view after the pickup): "מזמין: …", "לשומר: …", "מסירה (who · when): …",
- * one after another, at most two lines (line breaks read as spaces); hover or
- * a tap / click opens the popover with each in full. No note → null (the
- * caller draws its own empty mark).
+ * view after the pickup): "מזמין: …", "לשומר: …", "מסירה: …", one after
+ * another on ONE line, cut with an ellipsis (line breaks read as spaces) — so
+ * the notes never make a table wider than the page; hover or a tap / click
+ * opens the popover with each in full (and who handed over, and when). No
+ * note → null (the caller draws its own empty mark).
  */
 export function ChipOrderNotesText({ notes, testId = 'chip-order-notes' }: { notes: ChipOrderNotesValue; testId?: string }) {
   const list = notesOf(notes);
@@ -131,11 +132,11 @@ export function ChipOrderNotesText({ notes, testId = 'chip-order-notes' }: { not
         onClick={(e) => e.stopPropagation()}
         className="flex min-h-11 w-full min-w-0 cursor-pointer items-center rounded-[8px] text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)]"
       >
-        <span className="line-clamp-2 min-w-0 text-[12.5px] font-medium leading-[1.5] text-[var(--chip-ink)] [overflow-wrap:anywhere]">
+        <span className="min-w-0 truncate text-[12.5px] font-medium leading-[1.5] text-[var(--chip-ink)]">
           {list.map((n, i) => (
             <span key={n.key} data-note={n.key}>
               {i > 0 && <span className="text-[var(--chip-ink-ghost)]"> · </span>}
-              <b className="font-bold text-amber-800">{n.short}{n.meta && <span className="font-semibold text-amber-700/90"> ({n.meta})</span>}:</b>{' '}
+              <b className="font-bold text-[var(--chip-ink-muted)]">{n.short}:</b>{' '}
               {n.text.replace(/\s*\n\s*/g, ' ')}
             </span>
           ))}

@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import type { ChipStatus, ChipType } from '@/lib/types/chips';
+import { RESIDENT_ROLE_SHORT } from '@/lib/constants/chips';
 
 // ── Icons of the reference ──────────────────────────────────────────────────
 
@@ -159,9 +160,7 @@ export function AmberNote({ children }: { children: ReactNode }) {
 
 /** The window's names of the roles. The fourth state of "אני" is "אורח" (v2
  *  reference) — the stored value stays `other`; nothing in the schema moved. */
-export const ROLE_SHORT: Record<string, string> = {
-  owner: 'בעלים', tenant: 'שוכר', operator: 'מפעיל', other: 'אורח', staff: 'צוות',
-};
+export const ROLE_SHORT: Record<string, string> = RESIDENT_ROLE_SHORT;
 
 /** The role tag: owner = brand, renter = amber, everyone else = grey. */
 export function roleTone(role: string | null): 'ci-renter' | 'ci-other' | undefined {

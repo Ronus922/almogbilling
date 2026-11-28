@@ -142,7 +142,7 @@ function storedPhone(p: string | null | undefined): string | null {
  *  sits on a line of an order of the public page is that order's file (it is
  *  deleted with a test order, and every open of it is logged under that
  *  order) and may not be tied to a chip from here. */
-async function assertLeasesFree(client: PoolClient, input: IssueChipsInput): Promise<void> {
+export async function assertLeasesFree(client: PoolClient, input: IssueChipsInput): Promise<void> {
   const keys = [...new Set([
     ...input.groups.map((g) => g.lease?.key),
     ...(input.updates ?? []).map((u) => u.lease?.key),

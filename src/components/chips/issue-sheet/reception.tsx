@@ -171,6 +171,106 @@ export function LeaseField({
   );
 }
 
+// ── "הארכת שכירות" (28/11/2026) ─────────────────────────────────────────────
+// A renter's lease was renewed: a new end date (required, not before today)
+// and, optionally, the new lease file. It is saved at once on every chip of
+// the renter (POST /api/chips/leases/extend) — chip events + the audit log —
+// and the lease cell of the chips tab loses its colour. Nothing is switched
+// on or off; the chips' own switches stay where they are.
+
+export function LeaseExtend({
+  idBase, currentEnd, today, disabled, onUpload, onSave,
+}: {
+  idBase: string;
+  /** The end date the renter's chips hold now (YYYY-MM-DD), or ''. */
+  currentEnd: string;
+  /** Today in Israel (YYYY-MM-DD) — the earliest end date accepted. */
+  today: string;
+  disabled: boolean;
+  /** Uploads a file and returns its reference, or throws with the reason. */
+  onUpload: (file: File) => Promise<ChipLeaseRef>;
+  /** Saves the extension; resolves to an error message, or null when done. */
+  onSave: (date: string, lease: ChipLeaseRef | null) => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState('');
+  const [lease, setLease] = useState<ChipLeaseRef | null>(null);
+  const [busy, setBusy] = useState<'upload' | 'save' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const dateError = date && date < today ? 'תאריך הסיום כבר עבר' : null;
+
+  if (!open) {
+    return (
+      <button type="button" className="ci-linkbtn" disabled={disabled} onClick={() => { setOpen(true); setDate(''); setLease(null); setError(null); }} data-testid="chip-lease-extend">
+        הארכת שכירות
+      </button>
+    );
+  }
+
+  const pick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusy('upload');
+    setError(null);
+    try {
+      setLease(await onUpload(file));
+    } catch (err) {
+      setError((err as Error).message || 'העלאת החוזה נכשלה');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const save = async () => {
+    if (!date) { setError('אנא בחר תאריך סיום שכירות'); return; }
+    if (dateError) { setError(dateError); return; }
+    setBusy('save');
+    setError(null);
+    const problem = await onSave(date, lease);
+    setBusy(null);
+    if (problem) setError(problem);
+    else setOpen(false);
+  };
+  const off = disabled || busy !== null;
+  return (
+    <div className="ci-leaseext" data-testid="chip-lease-extend-form">
+      <span className="ci-lbl">הארכת שכירות{currentEnd ? ` — היום עד ${currentEnd.slice(8, 10)}.${currentEnd.slice(5, 7)}.${currentEnd.slice(0, 4)}` : ''}</span>
+      <div className="ci-leasegrid">
+        <div className="ci-fld">
+          <label htmlFor={`${idBase}-extend-date`}>תאריך סיום חדש</label>
+          <input id={`${idBase}-extend-date`} type="date" className={cn('ci-num', (dateError || (error && !date)) && 'ci-bad')} value={date} min={today}
+            disabled={off} onChange={(e) => { setDate(e.target.value); setError(null); }}
+            aria-invalid={dateError ? true : undefined} data-testid="chip-lease-extend-date" />
+        </div>
+        <div className="ci-fld">
+          <span className="ci-lbl">חוזה חדש (לא חובה)</span>
+          <div className="ci-leasectl">
+            {lease ? (
+              <>
+                <span className="ci-leasename" title={lease.name}>{lease.name}</span>
+                <button type="button" className="ci-linkbtn" disabled={off} onClick={() => setLease(null)}>הסר</button>
+              </>
+            ) : (
+              <label className={cn('ci-upl', off && 'ci-dis')}>
+                {busy === 'upload' ? <Loader2 className="ci-spin h-4 w-4" /> : null}
+                {busy === 'upload' ? 'מעלה…' : 'צרף חוזה'}
+                <input type="file" accept={LEASE_FILE_ACCEPT} disabled={off} onChange={(e) => void pick(e)} aria-label="צרף חוזה שכירות חדש" />
+              </label>
+            )}
+          </div>
+        </div>
+      </div>
+      {(error || dateError) && <span className="ci-err" role="alert">{error ?? dateError}</span>}
+      <div className="ci-leaseext-actions">
+        <button type="button" className="ci-extsave" disabled={off} onClick={() => void save()} data-testid="chip-lease-extend-save">
+          {busy === 'save' ? 'שומר…' : 'שמור הארכה'}
+        </button>
+        <button type="button" className="ci-linkbtn" disabled={busy === 'save'} onClick={() => setOpen(false)}>ביטול</button>
+      </div>
+    </div>
+  );
+}
+
 // ── The payment of the new chips ────────────────────────────────────────────
 
 export function ReceptionPayment({

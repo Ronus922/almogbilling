@@ -75,7 +75,9 @@ import {
   PlusIco, ROLE_SHORT, RoleSegment, Section, UsersIco, WalletIco, useChipQuickActions, type PendingChip,
 } from './issue-sheet/parts';
 import { OrderIssueSheet } from './issue-sheet/OrderIssueSheet';
-import { LeaseField, OrdererForm, ReceptionPayment, ReceptionRecords, UserIco } from './issue-sheet/reception';
+import { LeaseExtend, LeaseField, OrdererForm, ReceptionPayment, ReceptionRecords, UserIco } from './issue-sheet/reception';
+import { israelToday, leaseDateLabel } from '@/lib/chips/lease';
+import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
 import { ReceptionWebOrders } from './issue-sheet/webOrders';
 import { ReceptionCardPanel, receptionCardReason, type ReceptionCardState } from './issue-sheet/receptionCard';
 
@@ -99,6 +101,9 @@ interface HolderBlockState {
   holderName: string;
   holderPhone: string;
   phoneTouched: boolean;
+  /** The name / email field was left once — its error may show (28/11/2026). */
+  nameTouched: boolean;
+  emailTouched: boolean;
   /** 25/11/2026 — the holder's email; a renter's lease (already in Storage —
    *  the save writes its reference on the chips) and its end date
    *  (YYYY-MM-DD, '' = none). All optional. */
@@ -122,7 +127,7 @@ interface HolderBlockState {
 
 function emptyBlock(key: number): HolderBlockState {
   return {
-    key, role: null, holderName: '', holderPhone: '', phoneTouched: false,
+    key, role: null, holderName: '', holderPhone: '', phoneTouched: false, nameTouched: false, emailTouched: false,
     email: '', lease: null, leaseEnd: '', leaseBusy: false, leaseError: null,
     numInput: '', numType: 'physical', pending: [], saved: [], orig: null, dupHint: null,
   };
@@ -533,14 +538,30 @@ function RegistryIssueSheet({
     : receptionPaymentReason({ newChips: totalPending, method, amount, confirmedAmount });
   const leaseBusy = blocks.some((b) => b.leaseBusy);
 
+  /** The name a block MUST have for the staff (4.8, 28/11/2026) — only what
+   *  the server requires: a guest's name, always; and, when the new chips are
+   *  paid at the reception (an order is made), a name of two letters or more
+   *  for every holder who gets new chips — the registry's name of the role
+   *  counts. Nothing else is made mandatory. */
+  const nameErrorOf = (b: HolderBlockState): string | null => {
+    const name = b.holderName.trim();
+    if (b.role && isSnapshotRole(b.role) && !name) return 'אנא הזן שם מלא';
+    const paid = method !== null && method !== 'none' && effectivePending(b).length > 0;
+    if (paid) {
+      const registry = b.role && !isSnapshotRole(b.role) ? (residents?.residents ?? []).find((c) => c.role === b.role)?.name?.trim() ?? '' : '';
+      if ((name || registry).length < 2) return 'אנא הזן שם מלא (לפחות שתי אותיות)';
+    }
+    return null;
+  };
+
   /** Per-block validity — only blocks that issue or edit something matter. */
   const blockInvalid = (b: HolderBlockState): string | null => {
     const pending = effectivePending(b);
     if (pending.length === 0 && blockUpdates(b).length === 0) return null; // nothing to save here
     if (!b.role) return 'בחר תפקיד לבעל הצ׳יפ';
-    if (isSnapshotRole(b.role) && !b.holderName.trim()) return `לבעל צ׳יפ מסוג "${ROLE_SHORT[b.role] ?? b.role}" נדרש שם מלא`;
+    if (nameErrorOf(b)) return nameErrorOf(b);
     if (phoneErrorOf(b)) return phoneErrorOf(b);
-    if (b.email.trim() && !looksLikeEmail(b.email)) return 'כתובת מייל לא תקינה';
+    if (b.email.trim() && !looksLikeEmail(b.email)) return 'אנא הזן כתובת מייל תקינה';
     if (b.pending.length > MAX_CHIPS_PER_GROUP) return `עד ${MAX_CHIPS_PER_GROUP} מספרים חדשים לבלוק בשמירה אחת`;
     return null;
   };
@@ -613,6 +634,48 @@ function RegistryIssueSheet({
       if (sessionRef.current !== session) return;
       patchBlock(key, { leaseBusy: false, leaseError: (e as Error).message || 'העלאת החוזה נכשלה' });
     }
+  }
+
+  /** A lease file of "הארכת שכירות": checked as the server checks it, then
+   *  uploaded; its reference, or an error with the reason. */
+  async function uploadLeaseFile(file: File): Promise<ChipLeaseRef> {
+    const problem = leaseFileProblem({ name: file.name, size: file.size, type: file.type });
+    if (problem) throw new Error(problem);
+    const body = new FormData();
+    body.append('file', file);
+    const res = await fetch('/api/chips/leases', { method: 'POST', credentials: 'include', body });
+    const data = (await res.json().catch(() => ({}))) as { lease?: ChipLeaseRef; error?: string };
+    if (!res.ok || !data.lease) throw new Error(data.error ?? 'העלאת החוזה נכשלה');
+    return data.lease;
+  }
+
+  /** "הארכת שכירות" of a renter's block (28/11/2026): saved at once on every
+   *  chip of the block — the window's other edits stay as they are. */
+  async function extendLease(block: HolderBlockState, date: string, lease: ChipLeaseRef | null): Promise<string | null> {
+    if (!contactId) return 'לא נבחרה דירה';
+    try {
+      const res = await fetch('/api/chips/leases/extend', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact_id: contactId, chip_ids: block.saved.map((c) => c.id), lease_end_date: date, ...(lease ? { lease } : {}) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return data.error ?? 'הארכת השכירות נכשלה';
+    } catch {
+      return 'הארכת השכירות נכשלה — בדקו את החיבור ונסו שוב';
+    }
+    // The block now holds what the chips hold — a later save has nothing to send for it.
+    setBlocks((prev) => prev.map((b) => (b.key !== block.key ? b : {
+      ...b,
+      leaseEnd: date,
+      lease: lease ?? b.lease,
+      orig: b.orig ? { ...b.orig, leaseEnd: date, lease: lease ?? b.orig.lease } : b.orig,
+    })));
+    setChipsVersion((v) => v + 1);
+    onIssued();
+    toast.success(`השכירות הוארכה עד ${leaseDateLabel(date)}`);
+    return null;
   }
 
   function changeOrderer(field: keyof OrdererFields, value: string) {
@@ -1010,9 +1073,18 @@ function RegistryIssueSheet({
                 const missing = residentCards.filter((c) => !c.exists);
                 const takenHints = residentCards.filter((c) => takenBy(c.role));
                 const firstName = block.holderName.trim().split(/\s+/)[0] || null;
+                // Each field says what is wrong with it (4.8): after it was left,
+                // or — for the name — once the block has new chips to save.
                 const phoneError = block.phoneTouched ? phoneErrorOf(block) : null;
-                const emailBad = block.email.trim() !== '' && !looksLikeEmail(block.email);
+                const nameError = block.nameTouched || effectivePending(block).length > 0 ? nameErrorOf(block) : null;
+                const emailError = block.emailTouched && block.email.trim() !== '' && !looksLikeEmail(block.email) ? 'אנא הזן כתובת מייל תקינה' : null;
                 const invalid = blockInvalid(block);
+                // The block's own line says only what no field says already.
+                const invalidLine = invalid && invalid !== nameError && invalid !== phoneError && invalid !== emailError ? invalid : null;
+                // The registry's name of this role, when the holder's differs (28/11/2026).
+                const registryCard = block.role && !isSnapshotRole(block.role) ? residentCards.find((c) => c.role === block.role) : undefined;
+                const registryName = registryCard?.name?.trim() || null;
+                const showRegistry = registryName !== null && block.holderName.trim() !== '' && registryName.replace(/\s+/g, ' ') !== block.holderName.trim().replace(/\s+/g, ' ');
                 return (
                   <HolderBlock
                     key={block.key}
@@ -1053,21 +1125,32 @@ function RegistryIssueSheet({
                       <div className="ci-fld">
                         <label htmlFor={`holder-name-${block.key}`}>שם מלא</label>
                         <input id={`holder-name-${block.key}`} type="text" value={block.holderName} disabled={submitting} placeholder="שם מלא"
-                          onChange={(e) => patchBlock(block.key, { holderName: e.target.value })} />
+                          className={cn(nameError && 'ci-bad')}
+                          {...fieldErrorAria(`holder-name-${block.key}`, nameError, { describedBy: showRegistry ? `holder-registry-${block.key}` : null })}
+                          onChange={(e) => patchBlock(block.key, { holderName: e.target.value })}
+                          onBlur={() => patchBlock(block.key, { nameTouched: true })} />
+                        {showRegistry && (
+                          <span id={`holder-registry-${block.key}`} className="ci-regname" data-testid="holder-registry-name">במרשם: {registryName}</span>
+                        )}
+                        <FieldError fieldId={`holder-name-${block.key}`} message={nameError} className="ci-err" testId="holder-name-error" />
                       </div>
                       <div className="ci-fld">
                         <label htmlFor={`holder-phone-${block.key}`}>טלפון נייד</label>
                         <input id={`holder-phone-${block.key}`} type="tel" inputMode="tel" autoComplete="tel" value={block.holderPhone}
                           disabled={submitting} placeholder="052-1234567" className={cn('ci-num ci-ltr', phoneError && 'ci-bad')}
+                          {...fieldErrorAria(`holder-phone-${block.key}`, phoneError)}
                           onChange={(e) => patchBlock(block.key, { holderPhone: e.target.value })}
                           onBlur={() => patchBlock(block.key, { phoneTouched: true })} />
-                        {phoneError && <span className="ci-err">⚠️ {phoneError}</span>}
+                        <FieldError fieldId={`holder-phone-${block.key}`} message={phoneError} className="ci-err" testId="holder-phone-error" />
                       </div>
                       <div className="ci-fld">
                         <label htmlFor={`holder-email-${block.key}`}>מייל</label>
                         <input id={`holder-email-${block.key}`} type="email" inputMode="email" autoComplete="off" value={block.email}
-                          disabled={submitting} className={cn('ci-num ci-ltr', emailBad && 'ci-bad')}
-                          onChange={(e) => patchBlock(block.key, { email: e.target.value })} />
+                          disabled={submitting} className={cn('ci-num ci-ltr', emailError && 'ci-bad')}
+                          {...fieldErrorAria(`holder-email-${block.key}`, emailError)}
+                          onChange={(e) => patchBlock(block.key, { email: e.target.value })}
+                          onBlur={() => patchBlock(block.key, { emailTouched: true })} />
+                        <FieldError fieldId={`holder-email-${block.key}`} message={emailError} className="ci-err" testId="holder-email-error" />
                       </div>
                     </div>
                     {/* A renter (or an operator, on a management agreement): the lease and its end date. */}
@@ -1083,6 +1166,16 @@ function RegistryIssueSheet({
                         onPick={(file) => void uploadLease(block.key, file)}
                         onRemove={() => patchBlock(block.key, { lease: null, leaseError: null })}
                         onLeaseEnd={(v) => patchBlock(block.key, { leaseEnd: v })}
+                      />
+                    )}
+                    {block.role === 'tenant' && hasSaved && (
+                      <LeaseExtend
+                        idBase={`holder-${block.key}`}
+                        currentEnd={block.orig?.leaseEnd ?? ''}
+                        today={israelToday()}
+                        disabled={submitting}
+                        onUpload={uploadLeaseFile}
+                        onSave={(date, lease) => extendLease(block, date, lease)}
                       />
                     )}
                     {block.role && !isSnapshotRole(block.role) && (
@@ -1116,7 +1209,7 @@ function RegistryIssueSheet({
                       canCancel={canAdminOrders}
                       onChanged={() => { setChipsVersion((v) => v + 1); onIssued(); }}
                     />
-                    {invalid && <p className="ci-err mt-2">⚠️ {invalid}</p>}
+                    {invalidLine && <p className="ci-err mt-2">⚠️ {invalidLine}</p>}
                   </HolderBlock>
                 );
               })}

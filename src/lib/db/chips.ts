@@ -63,6 +63,12 @@ const REACTIVATION_LOCK_SQL = `
       and (o.status = 'rejected' or o.cancel_completed_at is not null or o.closed_by_hand_at is not null)
     limit 1)`;
 
+/** "שכירות מסתיימת" (28/11/2026) — an ACTIVE renter chip whose lease ends
+ *  within 30 days (Israel's date), has ended, or has no end date: the amber
+ *  and red cells of src/lib/chips/lease.ts, in SQL. `ch` = the chips row. */
+const LEASE_FOLLOWUP_SQL = `(ch.status = 'active' and ch.resident_role = 'tenant'
+  and (ch.lease_end_date is null or ch.lease_end_date <= (now() at time zone 'Asia/Jerusalem')::date + 30))`;
+
 export class ChipStateError extends Error {
   constructor(message = 'invalid_chip_state') {
     super(message);
@@ -82,11 +88,13 @@ const CHIP_COLUMNS = `
   created_at, updated_at`;
 
 // ── Read-time holder resolution (074) ────────────────────────────────────
-// Every read joins contacts and resolves the LIVE name for registry roles
-// (product rule 3: contacts is the source of truth for names; holder_name is
-// an issuance snapshot). holder_chip_count powers the "N צ׳יפים" indicator —
-// person identity is (contact_id, resident_role), plus holder_name for
-// snapshot roles where the name itself is the identity.
+// Every read joins contacts and carries the registry's name of the chip's
+// role (live_holder_name). Since 28/11/2026 (Ronen) the holder of a chip is
+// the person named ON it (holder_name, from its order or the issue window);
+// the registry's name is shown beside it only where it differs
+// (resolveChipHolder). holder_chip_count is the "צ׳יפים למחזיק" column — how
+// many chips this holder has in this apartment: the same apartment, role and
+// name.
 
 const CHIP_COLUMNS_QUALIFIED = `
   ch.id, ch.chip_number, ch.chip_type, ch.contact_id, ch.apartment_number,
@@ -116,7 +124,7 @@ const CHIP_HOLDER_SELECT = `
   (select count(*)::int from public.chips h
     where h.contact_id = ch.contact_id
       and h.resident_role = ch.resident_role
-      and (ch.resident_role not in ('other','staff') or h.holder_name = ch.holder_name)
+      and coalesce(btrim(h.holder_name), '') = coalesce(btrim(ch.holder_name), '')
   ) as holder_chip_count,
   ${REACTIVATION_LOCK_SQL} as reactivation_lock`;
 
@@ -215,6 +223,9 @@ export async function listChips(filters: ChipListFilters, opts: { withOrders?: b
       case 'app':
         where.push(`ch.chip_type = 'app'`);
         break;
+      case 'lease':
+        where.push(LEASE_FOLLOWUP_SQL);
+        break;
       case 'all':
       default:
         break;
@@ -312,9 +323,9 @@ export async function getChipsByContact(contactId: string): Promise<ChipWithHold
 
 /**
  * All chips of ONE person — the "name → numbers" direction (product rule 4).
- * Person identity is (contact_id, resident_role); for snapshot roles
- * (other/staff) the holder_name narrows to the specific person, because
- * several 'other' holders may share one apartment.
+ * Person identity is (contact_id, resident_role, holder_name): the name on the
+ * chip (28/11/2026 — for every role; before, a registry role ignored it). No
+ * name given = every chip of that role in the apartment.
  * Sorted by status (active first) then issuance date.
  */
 export async function getChipsByHolder(
@@ -324,9 +335,9 @@ export async function getChipsByHolder(
 ): Promise<ChipWithHolder[]> {
   const params: unknown[] = [contactId, role];
   let holderPredicate = '';
-  if (isSnapshotRole(role) && holderName?.trim()) {
+  if (holderName?.trim()) {
     params.push(holderName.trim());
-    holderPredicate = `and ch.holder_name = $${params.length}`;
+    holderPredicate = `and btrim(ch.holder_name) = $${params.length}`;
   }
   const r = await query<ChipWithHolder>(
     `select ${CHIP_COLUMNS_QUALIFIED}, ${CHIP_HOLDER_SELECT}, null::text as match_type
@@ -364,13 +375,15 @@ export async function getChipsKpis(): Promise<ChipsKpis> {
       active: number;
       app_active: number;
       lost_30d: number;
+      lease_followup: number;
     }>(
       `select
          count(*) filter (where status = 'active')::int as active,
          count(*) filter (where chip_type = 'app' and status = 'active')::int as app_active,
          count(*) filter (where deactivation_reason in ('lost','stolen')
-                            and deactivated_at >= now() - interval '30 days')::int as lost_30d
-       from public.chips`,
+                            and deactivated_at >= now() - interval '30 days')::int as lost_30d,
+         count(*) filter (where ${LEASE_FOLLOWUP_SQL})::int as lease_followup
+       from public.chips ch`,
     ),
     queryOne<{
       apartments_without_active: number;
@@ -397,6 +410,7 @@ export async function getChipsKpis(): Promise<ChipsKpis> {
     apartments_without_active: contacts?.apartments_without_active ?? 0,
     apartments_total: contacts?.apartments_total ?? 0,
     apartments_with_debtor: contacts?.apartments_with_debtor ?? 0,
+    lease_followup: chips?.lease_followup ?? 0,
   };
 }
 
@@ -861,7 +875,7 @@ async function applyChipPatch(
  * be settable there. What changed lands in one 'note' event — the lease by its
  * readable name, never by its key. Returns whether anything was written.
  */
-async function applyChipHolderDetails(
+export async function applyChipHolderDetails(
   client: PoolClient,
   id: string,
   details: { holder_email?: string | null; lease?: ChipLeaseRef | null; lease_end_date?: string | null },

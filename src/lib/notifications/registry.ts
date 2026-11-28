@@ -7,7 +7,7 @@
 // runtime — do NOT add 'server-only'.
 
 import {
-  MessageCircle, Scale, Calendar, CheckCircle2, Clock, AlertTriangle, Bell, KeyRound, MailWarning, ShoppingCart,
+  MessageCircle, Scale, Calendar, CalendarClock, CheckCircle2, Clock, AlertTriangle, Bell, KeyRound, MailWarning, ShoppingCart,
   type LucideIcon,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -27,6 +27,7 @@ export type NotificationType =
   | 'chip_issued'
   | 'chip_deactivated_lost'
   | 'chip_order_alert'
+  | 'chip_lease_ending'
   | 'smtp_auth_failed'
   | 'purchasing_quote_received'
   | 'purchasing_quotes_complete'
@@ -76,6 +77,10 @@ export const NOTIFICATION_REGISTRY: Record<NotificationType, NotificationRegistr
   // a refund PayPlus reported that matches no order). Bell + e-mail to every
   // active admin — each needs a person.
   chip_order_alert:          { icon: AlertTriangle, tone: 'danger',  sourceModule: 'chips',         defaultPriority: 'high',   channels: ['inapp', 'email'] },
+  // A renter's lease (28/11/2026, Ronen): bell ONLY, to every active admin —
+  // once 30 days before the end, once on the end day; one per apartment and
+  // holder (src/lib/chips/leaseNotices.ts). Nothing is switched off by it.
+  chip_lease_ending:         { icon: CalendarClock, tone: 'warning', sourceModule: 'chips',         defaultPriority: 'normal', channels: ['inapp'] },
   // In-app ONLY — by design AND by construction. This is the "email is broken"
   // alert (SMTP rejected the App Password), so it must never try to email. Its
   // sole producer, notifyAdminsOfSmtpAuthFailure (src/lib/email/authAlert.ts),
@@ -107,6 +112,7 @@ const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   chip_issued: 'צ׳יפ הונפק',
   chip_deactivated_lost: 'צ׳יפ אבד או נגנב',
   chip_order_alert: 'התראת תשלום / חשבונית',
+  chip_lease_ending: 'סיום שכירות',
   smtp_auth_failed: 'כישלון אימות SMTP',
   purchasing_quote_received: 'התקבלה הצעת מחיר',
   purchasing_quotes_complete: 'כל הספקים הגישו הצעה',
@@ -134,6 +140,7 @@ export const DEFAULT_TITLE: Record<NotificationType, string> = {
   chip_issued: 'צ׳יפ חדש הונפק',
   chip_deactivated_lost: 'צ׳יפ הושבת — אבד או נגנב',
   chip_order_alert: 'נדרש טיפול בתשלום או בחשבונית של הזמנת צ׳יפים',
+  chip_lease_ending: 'שכירות של בעל צ׳יפ מסתיימת',
   smtp_auth_failed: 'שליחת מייל נכשלה',
   purchasing_quote_received: 'התקבלה הצעת מחיר',
   purchasing_quotes_complete: 'כל הספקים הגישו הצעה',

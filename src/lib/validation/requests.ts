@@ -247,6 +247,17 @@ const chipHolderUpdateSchema = z
 
 export const chipHolderUpdatesSchema = z.array(chipHolderUpdateSchema).max(50, 'too_many_updates');
 
+// POST /api/chips/leases/extend — "הארכת שכירות" of a renter's holder block
+// (28/11/2026): the new end date for every chip of that renter, and optionally
+// a new lease file (already uploaded through POST /api/chips/leases).
+export const chipLeaseExtendSchema = z.object({
+  contact_id: z.string().uuid('דירה לא תקינה'),
+  chip_ids: z.array(z.string().uuid('צ׳יפ לא תקין')).min(1, 'לא נבחרו צ׳יפים').max(50, 'יותר מדי צ׳יפים'),
+  lease_end_date: chipDay,
+  lease: chipLeaseRefSchema.nullable().optional(),
+});
+export type ChipLeaseExtendInput = z.infer<typeof chipLeaseExtendSchema>;
+
 // POST /api/suppliers + PATCH /api/suppliers/:id — `additional_contacts`: the
 // supplier's 2nd, 3rd… contact people (the primary one stays in the supplier's
 // own fields). The panel always sends the whole list. Same rules as the

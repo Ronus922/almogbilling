@@ -69,20 +69,20 @@ async function pdfOf(input: ListPdfInput, name: string) {
 }
 
 describe('the chips tab as a file', () => {
-  it('the columns the table shows — the holder, the apartment and the role side by side', () => {
-    // From 27/11/2026: the chip's order — its number and its three notes.
+  it('the columns the table shows, in its order (28/11/2026) — one fact each', () => {
     expect(CHIPS_EXPORT.columns.map((c) => c.header)).toEqual([
-      'מחזיק', 'דירה', 'תפקיד', 'מספר צ׳יפ', 'סוג', 'סטטוס', 'הונפק', 'מנפיק',
-      'מס׳ הזמנה', 'הערת המזמין', 'הערה לשומר', 'הערת מסירה',
+      'דירה', 'מחזיק הצ׳יפ', 'סוג מחזיק', 'מספר צ׳יפ', 'סוג צ׳יפ', 'צ׳יפים למחזיק',
+      'סטטוס', 'הונפק', 'סיום שכירות', 'הזמנה', 'מנפיק', 'הערות',
     ]);
     expect(CHIPS_EXPORT).toMatchObject({ title: 'צ׳יפים', sheet: 'צ׳יפים', file: 'chips' });
     expect(exportFileName('chips', 'pdf', new Date(2026, 10, 4))).toBe('chips_2026-11-04.pdf');
     expect(exportFileName('chips', 'xlsx', new Date(2026, 0, 31))).toBe('chips_2026-01-31.xlsx');
   });
 
-  it('the workbook: the live registry name, the words of the table, a chip number that stays text', async () => {
+  it('the workbook: the name on the chip, the words of the table, a chip number that stays text', async () => {
     const rows = [
-      // The registry name changed since the chip was issued: the table shows the live one.
+      // The registry names someone else for the role: the holder is still the
+      // person named on the chip (28/11/2026, Ronen).
       // A chip of an order (27/11/2026): the order's number and its notes.
       chip({
         id: 'a', holder_name: 'דנה לוי', live_holder_name: 'דנה כהן',
@@ -104,13 +104,13 @@ describe('the chips tab as a file', () => {
     expect(ws.views[0]?.rightToLeft).toBe(true);
     const cells = (n: number) => CHIPS_EXPORT.columns.map((_, i) => ws.getRow(n).getCell(i + 1).value);
     expect(cells(1)).toEqual(CHIPS_EXPORT.columns.map((c) => c.header));
-    expect(cells(2)).toEqual(['דנה כהן', '12', 'בעל דירה', '0012345678', 'כרטיס', 'פעיל', '24/11/2026', 'מנהל בדיקה', '1021', 'נא להתקשר לפני', null, 'נמסר לבת']);
+    expect(cells(2)).toEqual(['12', 'דנה לוי', 'בעלים', '0012345678', 'כרטיס', 1, 'פעיל', '24/11/2026', null, '1021', 'מנהל בדיקה', 'מזמין: נא להתקשר לפני · מסירה: נמסר לבת']);
     // "אורח" is the screen name of the stored role `other`; a chip number typed
     // like a formula opens as text; nobody on record issued it = a blank cell.
-    expect(cells(3)).toEqual(['אורח מזדמן', '007', 'אורח', '\'=1+1', 'אפליקציה', 'לא פעיל', '03/09/2026', null, null, null, null, null]);
+    expect(cells(3)).toEqual(['007', 'אורח מזדמן', 'אורח', '\'=1+1', 'אפליקציה', 1, 'לא פעיל', '03/09/2026', null, null, null, null]);
     expect(ws.rowCount).toBe(3);
     // The apartment and the chip number stay text: their leading zeros survive.
-    expect(ws.getRow(2).getCell(2).type).toBe(ExcelJS.ValueType.String);
+    expect(ws.getRow(2).getCell(1).type).toBe(ExcelJS.ValueType.String);
     expect(ws.getRow(2).getCell(4).type).toBe(ExcelJS.ValueType.String);
   });
 });
@@ -298,7 +298,7 @@ describe('the PDF file of a list', () => {
     expect(pages).toBe(1);
     expect(lines).toContain(rev('צ׳יפים'));
     for (const asIs of ['0012345678', 'A1B2-C3', '505', '12', '24/11/2026']) expect(lines, asIs).toContain(asIs);
-    expect(lines).toContain(rev('בעל דירה'));
+    expect(lines).toContain(rev('בעלים'));
     expect(lines).toContain(rev('שוכר'));
     expect(lines).toContain('????');
   });
@@ -321,7 +321,7 @@ describe('the PDF file of a list', () => {
     expect(pages).toBeGreaterThan(2);
     for (let p = 1; p <= pages; p++) {
       const onPage = painted.filter((x) => x.page === p).map((x) => x.text);
-      expect(onPage, `page ${p}`).toContain(rev('מחזיק'));
+      expect(onPage, `page ${p}`).toContain(rev('סטטוס'));
       expect(onPage, `page ${p}`).toContain(`${pages} ${rev('מתוך')} ${p} ${rev('עמוד')}`);
     }
     // The first page carries the title; every later one says what it belongs to.

@@ -50,7 +50,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, Ban, Check, CheckCheck, ExternalLink, FlaskConical, Hourglass, Inbox, Loader2, Search } from 'lucide-react';
+import { AlertTriangle, FlaskConical, Inbox, Loader2, Search } from 'lucide-react';
+import { Pagination } from '@/components/ui/pagination';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -106,22 +107,27 @@ const COLS_ACT = 'grid-cols-[64px_minmax(146px,1.5fr)_minmax(130px,1fr)_72px_56p
 // grid row (CSS only, nothing is drawn twice), so every value still sits under
 // its own header, which moves with it. The other tracks keep one line and
 // narrower floors: with the action column 756 + 7 × 12.75 + 51 = 896.25px
-// (min 897px), without it 606 + 6 × 12.75 + 51 = 733.5px (min 734px). Below
-// those the table scrolls inside the card as before (1024px with the panel).
+// (min 897px), without it 606 + 6 × 12.75 + 51 = 733.5px (min 734px).
+// NO INNER SCROLL BOX (28/11/2026, Ronen: "no scrolling inside the table,
+// ever"): where the card is narrower than those, the rows are the phone cards
+// — the same facts, top to bottom — instead of a table that scrolls sideways
+// inside the card. Both follow the card's width (container queries).
 const NARROW = {
   act: {
     cols: '@max-[1185px]:grid-cols-[64px_minmax(130px,1.5fr)_64px_56px_minmax(84px,0.8fr)_minmax(96px,0.8fr)_minmax(112px,1.2fr)_150px] @max-[1185px]:gap-y-1',
     date: '@max-[1185px]:col-start-1 @max-[1185px]:row-start-2',
     tags: '@max-[1185px]:col-start-2 @max-[1185px]:row-start-2',
     span: '@max-[1185px]:row-span-2',
-    minW: 'min-w-[1186px] @max-[1185px]:min-w-[897px]',
+    table: 'hidden @min-[897px]:block',
+    cards: '@min-[897px]:hidden',
   },
   plain: {
     cols: '@max-[1023px]:grid-cols-[64px_minmax(130px,1.5fr)_64px_56px_minmax(84px,0.8fr)_minmax(96px,0.8fr)_minmax(112px,1.2fr)] @max-[1023px]:gap-y-1',
     date: '@max-[1023px]:col-start-1 @max-[1023px]:row-start-2',
     tags: '@max-[1023px]:col-start-2 @max-[1023px]:row-start-2',
     span: '',
-    minW: 'min-w-[1024px] @max-[1023px]:min-w-[734px]',
+    table: 'hidden @min-[734px]:block',
+    cards: '@min-[734px]:hidden',
   },
 } as const;
 const COL = {
@@ -153,6 +159,8 @@ const ACT_CELL =
 const DATE = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: '2-digit' });
 
 type StatusStep = 'ready' | 'collected';
+
+const ORDERS_PAGE_SIZE = 50;
 
 /** A header cell: the column's name, in the column's alignment. */
 function Head({ col, className, children }: { col: Col; className?: string; children: string }) {
@@ -222,7 +230,6 @@ function InvoiceState({ state }: { state: ChipOrderDocState }) {
         className="relative inline-flex items-center gap-1 rounded-[4px] text-[13px] font-bold text-[var(--chip-brand-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--chip-brand)] after:absolute after:-inset-x-2 after:-inset-y-[13px] after:content-['']"
       >
         <span className="chip-num">{label}</span>
-        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
       </a>
     );
   }
@@ -254,11 +261,7 @@ function RowAction({
   // under it still opens the window.
   if (action.kind === 'done') {
     return (
-      <span
-        className="inline-flex h-[24px] items-center gap-1 whitespace-nowrap rounded-[7px] border border-[var(--chip-border)] bg-[var(--chip-hover)] px-2.5 text-[12px] font-bold text-[var(--chip-ink-muted)]"
-        data-testid="chip-order-row-done"
-      >
-        <CheckCheck className="h-3.5 w-3.5" />
+      <span className="whitespace-nowrap text-[12.5px] font-semibold text-[var(--chip-ink-muted)]" data-testid="chip-order-row-done">
         נאסף
       </span>
     );
@@ -267,11 +270,7 @@ function RowAction({
   // tab with its status. A label; the row under it still opens the window.
   if (action.kind === 'cancelled') {
     return (
-      <span
-        className="inline-flex h-[24px] items-center gap-1 whitespace-nowrap rounded-[7px] border border-[var(--chip-red-border)] bg-[var(--chip-red-soft)] px-2.5 text-[12px] font-bold text-[var(--chip-red-ink)]"
-        data-testid="chip-order-row-cancelled"
-      >
-        <Ban className="h-3.5 w-3.5" />
+      <span className="text-[12.5px] font-bold text-[var(--chip-red-ink)]" data-testid="chip-order-row-cancelled">
         {CHIP_ORDER_CANCELLED_LABEL}
       </span>
     );
@@ -282,8 +281,7 @@ function RowAction({
   if (action.kind === 'waiting') {
     return (
       <span className="inline-flex flex-col items-start gap-1" data-testid="chip-order-row-waiting">
-        <span className="inline-flex h-[24px] items-center gap-1 whitespace-nowrap rounded-[7px] border border-[var(--chip-border-strong)] bg-[var(--chip-hover)] px-2.5 text-[12px] font-bold text-[var(--chip-ink-muted)]">
-          <Hourglass className="h-3.5 w-3.5" />
+        <span className="whitespace-nowrap text-[12.5px] font-bold text-[var(--chip-ink-muted)]">
           {CHIP_ORDER_WAITING_LABEL}
         </span>
         <span data-testid="chip-order-row-reason" className="text-[11.5px] font-semibold leading-[1.35] text-[var(--chip-ink-muted)]">
@@ -312,7 +310,6 @@ function RowAction({
           ready ? 'bg-[var(--chip-brand)] hover:bg-[var(--chip-brand-hover)]' : 'bg-[var(--chip-green)] hover:bg-[var(--chip-green-ink)]',
         )}
       >
-        {ready ? <Check className="h-4 w-4" strokeWidth={2.4} /> : <CheckCheck className="h-4 w-4" strokeWidth={2.2} />}
         {ready ? 'מוכן לאיסוף' : 'נאסף'}
       </button>
     </span>
@@ -349,7 +346,6 @@ function RowCancel({ row, wide, onOpen }: { row: ChipOrderRow; wide: boolean; on
           wide ? 'h-11 w-full' : "h-9 after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
         )}
       >
-        <Ban className="h-4 w-4" />
         {stopped ? 'המשך ביטול' : RECEPTION_CANCEL_LABEL}
       </button>
       {stopped && (
@@ -444,6 +440,15 @@ export function ChipOrdersPanel({
     [shown, query, lookedRows, showTests],
   );
   const searching = query.trim() !== '';
+  // 50 rows a page (28/11/2026): the search, the tests switch and the files
+  // work on every row; the pager shows a slice.
+  const pageKey = JSON.stringify([query, showTests]);
+  const [pageAt, setPageAt] = useState<{ key: string; page: number }>({ key: pageKey, page: 1 });
+  const page = pageAt.key === pageKey ? pageAt.page : 1;
+  const setPage = (p: number) => setPageAt({ key: pageKey, page: p });
+  const pageCount = Math.max(1, Math.ceil(visible.length / ORDERS_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = visible.slice((currentPage - 1) * ORDERS_PAGE_SIZE, currentPage * ORDERS_PAGE_SIZE);
   const testOrders = new Set(tests.map((o) => o.order_id)).size;
   const testCount = testOrders + unfinishedTests;
   const testActiveChips = tests.reduce((n, o) => n + o.chips_linked, 0);
@@ -606,9 +611,10 @@ export function ChipOrdersPanel({
         </div>
       ) : (
         <>
-          {/* Desktop table */}
-          <div className="@container hidden overflow-x-auto sm:block">
-            <div className={narrow.minW} data-testid="chip-orders-table">
+          <div className="@container">
+          {/* The table — where the card is wide enough for it */}
+          <div className={cn('@container', narrow.table)}>
+            <div data-testid="chip-orders-table">
               <div data-testid="chip-orders-head" className={cn('grid items-center gap-3 border-b border-[var(--chip-border)] bg-[var(--chip-panel-alt)] px-6 py-[13px]', cols)}>
                 <Head col="number">מס׳ הזמנה</Head>
                 <Head col="orderer">מזמין</Head>
@@ -621,7 +627,7 @@ export function ChipOrdersPanel({
                 <Head col="status">סטטוס</Head>
                 {canEdit && <Head col="action" className={cn(ACT_CELL, narrow.span, '-my-[13px] bg-[var(--chip-panel-alt)] py-[13px]')}>פעולה</Head>}
               </div>
-              {visible.map((o) => {
+              {pageRows.map((o) => {
                 const action = actionOf(o);
                 const hits = searching ? searchHitPeople(o, query) : [];
                 return (
@@ -701,9 +707,9 @@ export function ChipOrdersPanel({
             </div>
           </div>
 
-          {/* Phone cards — the same facts, top to bottom: who, the tags, what was ordered, how it was paid, where it stands, the next step. */}
-          <div className="space-y-2 p-4 sm:hidden">
-            {visible.map((o) => {
+          {/* Cards — a card narrower than the table: the same facts, top to bottom: who, the tags, what was ordered, how it was paid, where it stands, the next step. */}
+          <div className={cn('space-y-2 p-4', narrow.cards)}>
+            {pageRows.map((o) => {
               const action = actionOf(o);
               const hits = searching ? searchHitPeople(o, query) : [];
               const tags = chipOrderRowTags(o);
@@ -760,6 +766,15 @@ export function ChipOrdersPanel({
               );
             })}
           </div>
+          </div>
+          <Pagination
+            page={currentPage}
+            pageSize={ORDERS_PAGE_SIZE}
+            total={visible.length}
+            onPageChange={setPage}
+            label="דפדוף בין עמודי ההזמנות"
+            className="border-t border-[var(--chip-border)] px-4 py-3"
+          />
         </>
       )}
 

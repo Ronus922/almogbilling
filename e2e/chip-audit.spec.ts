@@ -386,8 +386,11 @@ test.describe('chip audit 27/11/2026', () => {
       const cell = chipRow.getByTestId('chips-row-notes-cell');
       await expect(cell).toContainText(`מזמין: ${ordererNote}`);
       await expect(cell).toContainText(`לשומר: ${guardNote}`);
-      await expect(cell).toContainText(`מסירה (${people.guard.name}`);
-      await expect(cell).toContainText(deliveryNote);
+      // One line, short labels (28/11/2026); who handed over is in the full text.
+      await expect(cell).toContainText(`מסירה: ${deliveryNote}`);
+      await cell.getByTestId('chips-row-notes').click();
+      await expect(page.getByTestId('chips-row-notes-popup').getByTestId('chips-row-notes-delivery')).toContainText(people.guard.name);
+      await page.keyboard.press('Escape');
       // The table stays inside the screen at 1280px.
       const box = await table.evaluate((el) => ({ scroll: el.parentElement!.scrollWidth, client: el.parentElement!.clientWidth }));
       expect(box.scroll, `the chips table scrolls sideways at 1280px (${box.scroll} > ${box.client})`).toBeLessThanOrEqual(box.client);

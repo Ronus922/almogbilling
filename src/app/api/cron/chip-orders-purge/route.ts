@@ -5,6 +5,7 @@ import {
 } from '@/lib/chipOrders/cleanup';
 import { afterOrderPaid } from '@/lib/chipOrders/notify';
 import { processDueDocuments } from '@/lib/chipOrders/documents';
+import { notifyLeaseEnds, type LeaseNoticeResult } from '@/lib/chips/leaseNotices';
 import { logger } from '@/lib/logger';
 import { env } from '@/env';
 
@@ -32,6 +33,11 @@ export const maxDuration = 60;
 // counts of whatever did run, when either part threw or when Storage refused
 // to delete a lease: a sweep that cannot delete must not look like one that
 // had nothing to do.
+//
+// The same run rings the bell for renters' leases (28/11/2026) — 30 days
+// before the end and on the end day, once each, per apartment and holder
+// (src/lib/chips/leaseNotices.ts; `leaseNotices` in the answer). It never
+// fails the run: a missed notice is sent by the next hour's run.
 export async function POST(req: NextRequest) {
   const expected = env.BILLING_CRON_SECRET;
   if (!expected) {
@@ -78,8 +84,15 @@ export async function POST(req: NextRequest) {
     logger.error('[POST /api/cron/chip-orders-purge] leases', err);
   }
 
-  if (!orders || !leases || leases.fileFailed > 0) {
-    return NextResponse.json({ error: 'purge_failed', ...(orders ?? {}), reconcile, documents, leases }, { status: 500 });
+  let leaseNotices: LeaseNoticeResult | null = null;
+  try {
+    leaseNotices = await notifyLeaseEnds();
+  } catch (err) {
+    logger.error('[POST /api/cron/chip-orders-purge] lease notices', err);
   }
-  return NextResponse.json({ ok: true, ...orders, reconcile, documents, leases });
+
+  if (!orders || !leases || leases.fileFailed > 0) {
+    return NextResponse.json({ error: 'purge_failed', ...(orders ?? {}), reconcile, documents, leases, leaseNotices }, { status: 500 });
+  }
+  return NextResponse.json({ ok: true, ...orders, reconcile, documents, leases, leaseNotices });
 }

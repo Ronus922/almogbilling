@@ -28,7 +28,9 @@ export type ChipEventType =
   | 'controller_synced';
 
 // List filter tabs: all · active · inactive · app (chip_type='app').
-export type ChipTab = 'all' | 'active' | 'inactive' | 'app';
+// "lease" (28/11/2026): "שכירות מסתיימת" — active renter chips whose lease ends within
+// 30 days, has ended, or has no end date (src/lib/chips/lease.ts).
+export type ChipTab = 'all' | 'active' | 'inactive' | 'app' | 'lease';
 
 export type AppPlatform = 'ios' | 'android' | 'unknown';
 
@@ -114,6 +116,9 @@ export interface ChipsKpis {
   apartments_total: number;
   /** Registry apartments linked to a debtor row (active billing record). */
   apartments_with_debtor: number;
+  /** The count on "שכירות מסתיימת" (28/11/2026): active renter chips whose
+   *  lease ends within 30 days, has ended, or has no end date. */
+  lease_followup: number;
 }
 
 export interface ChipListFilters {

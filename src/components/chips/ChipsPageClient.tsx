@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { Chip, ChipOrderRef, ChipWithHolder, ChipsKpis, ChipTab } from '@/lib/types/chips';
-import { isSnapshotRole, resolveChipHolder } from '@/lib/chips/holder';
+import { resolveChipHolder } from '@/lib/chips/holder';
+import { chipLeaseState, israelToday } from '@/lib/chips/lease';
+import { Pagination } from '@/components/ui/pagination';
 import { ChipsKpiRow } from './ChipsKpiRow';
-import { ChipsTable } from './ChipsTable';
+import { ChipsTable, type ChipSort, type ChipSortKey } from './ChipsTable';
 import { IssueChipSheet } from './IssueChipSheet';
 import { ChipHolderPanel, type HolderRef } from './ChipHolderPanel';
 import { ChipOrdersPanel } from './ChipOrdersPanel';
@@ -21,12 +23,45 @@ import type { ChipOrderRow } from '@/lib/chipOrders/model';
 import { chipOrderRowPhone, countOpenChipOrderRows } from '@/lib/chipOrders/orderRows';
 
 // List filter tabs — labels per the chips product spec (ChipTab values).
+// "שכירות מסתיימת" (28/11/2026): active renter chips whose lease ends within
+// 30 days, has ended, or has no date — with their count on the button.
 const TABS: { value: ChipTab; label: string }[] = [
   { value: 'all', label: 'הכל' },
   { value: 'active', label: 'פעילים' },
   { value: 'inactive', label: 'לא פעילים' },
   { value: 'app', label: 'אפליקציה' },
+  { value: 'lease', label: 'שכירות מסתיימת' },
 ];
+
+/** 50 rows a page (28/11/2026, Ronen) — the search, the filters, the sort and
+ *  the three files work on the WHOLE result; the pager only shows a slice. */
+const PAGE_SIZE = 50;
+
+const byText = new Intl.Collator('he', { numeric: true, sensitivity: 'base' });
+
+/** The order a header click asks for. Ties keep the newest issue first. */
+function sortChips(items: ChipWithHolder[], sort: ChipSort, today: string): ChipWithHolder[] {
+  const dir = sort.dir === 'asc' ? 1 : -1;
+  const issued = (a: ChipWithHolder, b: ChipWithHolder) => b.issued_at.localeCompare(a.issued_at);
+  const leaseKey = (c: ChipWithHolder) => {
+    const st = chipLeaseState(c, today);
+    // A renter with no date is the most urgent; no lease at all goes last.
+    return st.kind === 'missing' ? '0000-00-00' : c.lease_end_date ?? null;
+  };
+  return [...items].sort((a, b) => {
+    let d = 0;
+    if (sort.key === 'apartment') d = byText.compare(a.apartment_number, b.apartment_number) * dir;
+    else if (sort.key === 'holder') d = byText.compare(resolveChipHolder(a).name, resolveChipHolder(b).name) * dir;
+    else if (sort.key === 'issued') d = a.issued_at.localeCompare(b.issued_at) * dir;
+    else {
+      const ka = leaseKey(a);
+      const kb = leaseKey(b);
+      if (ka === null || kb === null) d = ka === kb ? 0 : ka === null ? 1 : -1; // no lease — last, both ways
+      else d = ka.localeCompare(kb) * dir;
+    }
+    return d !== 0 ? d : issued(a, b);
+  });
+}
 
 /** Prefill for the issue sheet — every chip click in the app opens the window
  *  of THAT chip's apartment (the only place chips are managed). */
@@ -53,22 +88,17 @@ function issueInitialFromChip(chip: Chip): IssueInitial {
   };
 }
 
-/** Holder identity of one chip — (contact_id, role) [+ holder_name for other/staff]. */
+/** Holder identity of one chip — (contact_id, role, the name on the chip). */
 function holderRefFromChip(chip: ChipWithHolder): HolderRef {
   const holder = resolveChipHolder(chip);
   return {
     contactId: chip.contact_id,
     role: chip.resident_role,
-    holderName: isSnapshotRole(chip.resident_role) ? chip.holder_name : null,
+    holderName: chip.holder_name?.trim() || null,
     displayName: holder.name,
     apartmentNumber: chip.apartment_number,
     phone: holder.phone,
   };
-}
-
-function sameHolder(chip: ChipWithHolder, ref: HolderRef): boolean {
-  if (chip.contact_id !== ref.contactId || chip.resident_role !== ref.role) return false;
-  return ref.holderName === null || chip.holder_name === ref.holderName;
 }
 
 export function ChipsPageClient({
@@ -191,8 +221,35 @@ export function ChipsPageClient({
   const [search, setSearch] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
 
-  // "N צ׳יפים" filter — client-side narrowing of the list to one holder.
-  const [holderFilter, setHolderFilter] = useState<HolderRef | null>(null);
+  // One apartment (28/11/2026): the bell of a renter's lease links to
+  // /chips?apartment=<n> — the tab narrowed to that apartment's chips.
+  const apartmentParam = searchParams.get('apartment')?.trim() || null;
+  const [apartmentFilter, setApartmentFilter] = useState<string | null>(apartmentParam);
+  // A new link while the page is open (the bell again): adjust during render,
+  // as React recommends for state that follows a prop.
+  const [seenApartmentParam, setSeenApartmentParam] = useState(apartmentParam);
+  if (apartmentParam !== seenApartmentParam) {
+    setSeenApartmentParam(apartmentParam);
+    if (apartmentParam) {
+      setApartmentFilter(apartmentParam);
+      setTab('all');
+      setSearch('');
+      setView('chips');
+    }
+  }
+  function clearApartmentFilter() {
+    setApartmentFilter(null);
+    if (searchParams.get('apartment')) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('apartment');
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+  }
+
+  // Sort (a header click) and page. null = the server's order: newest issue
+  // first, or, while searching, the best match first.
+  const [sort, setSort] = useState<ChipSort | null>(null);
 
   // Panels: the issue window (all chip management) + the read-only holder view
   const [holderPanel, setHolderPanel] = useState<HolderRef | null>(null);
@@ -313,10 +370,33 @@ export function ChipsPageClient({
     }
   }, [router, pathname, searchParams]);
 
-  const visibleItems = useMemo(
-    () => (holderFilter ? items.filter((c) => sameHolder(c, holderFilter)) : items),
-    [items, holderFilter],
+  // Israel's date when the rows arrived — what the lease cells count from.
+  const today = useMemo(() => israelToday(), [items]); // eslint-disable-line react-hooks/exhaustive-deps
+  const visibleItems = useMemo(() => {
+    const rows = apartmentFilter ? items.filter((c) => c.apartment_number.trim() === apartmentFilter) : items;
+    return sort ? sortChips(rows, sort, today) : rows;
+  }, [items, apartmentFilter, sort, today]);
+  // The page belongs to one search, filter and order: any change of them
+  // starts again from the first page.
+  const pageKey = JSON.stringify([tab, debouncedQ, apartmentFilter, sort]);
+  const [pageAt, setPageAt] = useState<{ key: string; page: number }>({ key: pageKey, page: 1 });
+  const page = pageAt.key === pageKey ? pageAt.page : 1;
+  const setPage = (p: number) => setPageAt({ key: pageKey, page: p });
+  const pageCount = Math.max(1, Math.ceil(visibleItems.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = useMemo(
+    () => visibleItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [visibleItems, currentPage],
   );
+
+  function toggleSort(key: ChipSortKey) {
+    setSort((cur) => {
+      const shown = cur ?? (debouncedQ ? null : { key: 'issued' as const, dir: 'desc' as const });
+      if (shown?.key === key) return { key, dir: shown.dir === 'asc' ? 'desc' : 'asc' };
+      // Dates open newest first; names and apartments from the start.
+      return { key, dir: key === 'issued' ? 'desc' : 'asc' };
+    });
+  }
 
   // What narrowed the list, in words — printed under the title of the print
   // view and of the PDF file. A search runs over every status (the server
@@ -325,7 +405,7 @@ export function ChipsPageClient({
     ...(debouncedQ
       ? [`חיפוש: „${debouncedQ}” (בכל הסטטוסים)`]
       : tab !== 'all' ? [`סינון: ${TABS.find((t) => t.value === tab)?.label ?? ''}`] : []),
-    ...(holderFilter ? [`מחזיק: ${holderFilter.displayName} · דירה ${holderFilter.apartmentNumber}`] : []),
+    ...(apartmentFilter ? [`דירה ${apartmentFilter}`] : []),
   ];
 
   return (
@@ -462,15 +542,20 @@ export function ChipsPageClient({
             <button
               key={t.value}
               type="button"
+              aria-pressed={tab === t.value}
               onClick={() => setTab(t.value)}
+              data-testid={`chips-filter-${t.value}`}
               className={cn(
-                'inline-flex h-9 cursor-pointer items-center rounded-full px-4 text-[13.5px] transition-colors',
+                'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13.5px] transition-colors',
                 tab === t.value
                   ? 'bg-[var(--chip-brand)] font-bold text-white'
                   : 'border-[1.5px] border-[var(--chip-border)] bg-[var(--chip-panel)] font-semibold text-[var(--chip-ink-muted)] hover:bg-[var(--chip-hover)]',
               )}
             >
               {t.label}
+              {t.value === 'lease' && kpis && (
+                <span className="chip-num" data-testid="chips-filter-lease-count">({kpis.lease_followup})</span>
+              )}
             </button>
           ))}
           {debouncedQ && (
@@ -480,15 +565,15 @@ export function ChipsPageClient({
           )}
         </ChipsToolbar>
 
-        {/* Holder-filter bar — active after clicking "N צ׳יפים" */}
-        {holderFilter && (
-          <div className="flex items-center gap-3 border-b border-[var(--chip-border)] bg-[var(--chip-brand-soft)] px-[22px] py-[10px]">
+        {/* Apartment bar — the link of a lease notification (?apartment=) */}
+        {apartmentFilter && (
+          <div className="flex items-center gap-3 border-b border-[var(--chip-border)] bg-[var(--chip-brand-soft)] px-[22px] py-[10px]" data-testid="chips-apartment-filter">
             <p className="min-w-0 flex-1 truncate text-[13px] font-bold text-[var(--chip-brand-ink)]">
-              מציג את הצ׳יפים של {holderFilter.displayName} · דירה {holderFilter.apartmentNumber}
+              מציג את הצ׳יפים של דירה {apartmentFilter}
             </p>
             <button
               type="button"
-              onClick={() => setHolderFilter(null)}
+              onClick={clearApartmentFilter}
               className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[var(--chip-brand-border)] bg-white px-3 text-[12.5px] font-bold text-[var(--chip-brand-ink)] transition-colors hover:bg-[var(--chip-hover)]"
             >
               <X className="h-3.5 w-3.5" />
@@ -498,14 +583,26 @@ export function ChipsPageClient({
         )}
 
         <ChipsTable
-          items={visibleItems}
+          items={pageItems}
           loading={loading}
           searchTerm={debouncedQ}
+          today={today}
+          sort={sort}
+          onSort={toggleSort}
           onRowClick={canEdit ? (chip) => openIssueSheet(issueInitialFromChip(chip)) : undefined}
           onHolderClick={(chip) => setHolderPanel(holderRefFromChip(chip))}
-          onHolderFilter={(chip) => setHolderFilter(holderRefFromChip(chip))}
           onOrderOpen={canEdit ? openChipOrder : undefined}
         />
+        {!loading && (
+          <Pagination
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            total={visibleItems.length}
+            onPageChange={setPage}
+            label="דפדוף בין עמודי הצ׳יפים"
+            className="border-t border-[var(--chip-border)] px-4 py-3"
+          />
+        )}
       </div>
       </>)}
 
