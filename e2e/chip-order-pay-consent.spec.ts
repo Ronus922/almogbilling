@@ -92,7 +92,7 @@ async function waitForServer(): Promise<void> {
  * fake SDK and the two stand-in routes. Its own X-Real-IP keeps this file's
  * saves in a rate-limit bucket of their own.
  */
-async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: boolean } = {}) {
+async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: boolean; brands?: string[] } = {}) {
   const ctx = await browser.newContext({
     storageState: { cookies: [], origins: [] },
     viewport: opts.phone ? { width: 390, height: 844 } : { width: 1280, height: 900 },
@@ -109,7 +109,7 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
     const s = lastToken ? await orderState(lastToken) : null;
     charges.push({ token: lastToken, terms: s?.terms ?? false, renterOk: s?.renter_ok ?? false, at: Date.now() });
   });
-  await page.addInitScript(({ wallet }) => {
+  await page.addInitScript(({ wallet, brands }) => {
     type Cb = (d: unknown) => void;
     const w = window as unknown as Record<string, unknown>;
     class FakeHostedFields {
@@ -144,7 +144,9 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
           frame.title = 'e2e wallet';
           ph.replaceWith(frame);
         }
-        window.setTimeout(() => { for (const cb of [...this.init].reverse()) cb({ data: { page_expiration_time: 30 } }); }, 30);
+        // PayPlus's answer names the terminal's card brands (`supported_cards`) when asked to.
+        const data = { page_expiration_time: 30, ...(brands ? { supported_cards: brands.map((n) => ({ credit_card_type_name: n })) } : {}) };
+        window.setTimeout(() => { for (const cb of [...this.init].reverse()) cb({ data }); }, 30);
       }
       SubmitPayment() {
         return {
@@ -156,7 +158,7 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
       GetRemainingAttempts() { return 3; }
     }
     w.PayPlusHostedFieldsDom = FakeHostedFields;
-  }, { wallet: opts.wallet ?? false });
+  }, { wallet: opts.wallet ?? false, brands: opts.brands ?? null });
 
   await page.route('**/api/public/chip-order/payplus/session', async (route: Route) => {
     const { trackingToken } = JSON.parse(route.request().postData() ?? '{}') as { trackingToken?: string };
@@ -298,6 +300,8 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.locator('#hsted-Flds--google-pay-iframe')).toHaveCount(0);
     await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
     await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
+    // PayPlus's answer here names no card brand: no mark.
+    await expect(page.getByTestId('chip-order-card-brands')).toHaveCount(0);
 
     // Ticked: the button is live once the server recorded it.
     await page.getByRole('checkbox', { name: AGREE }).check();
@@ -420,7 +424,7 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
   // ── Stage B: the payment section (28/11/2026, ref/chip-order/payment-section-ref.png) ──
 
   test('the payment section on a phone: the card tab, chosen; the payment page lists Google Pay, yet no wallet tab and no wallet frame (28/11/2026) — the card panel and the pay button, with the order total, stay; nothing scrolls sideways', async ({ browser }) => {
-    const { page } = await cardPage(browser, { phone: true, wallet: true });
+    const { page } = await cardPage(browser, { phone: true, wallet: true, brands: ['visa', 'mastercard', 'isracard', 'amex', 'diners', 'max'] });
     await page.goto(`${BASE}${link}`);
     const cardTab = page.getByTestId('chip-order-method-card');
     const walletTab = page.getByTestId('chip-order-method-wallet');
@@ -443,8 +447,15 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
     await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
     await expect(page.getByTestId('chip-order-wallet-mode')).toHaveCount(0);
+    // The five marks fit the panel, wrapping under the green line when it is narrow.
+    await expect(page.getByTestId('chip-order-card-brands').locator('li')).toHaveCount(5);
     await page.setViewportSize({ width: 340, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const inPanel = await page.evaluate(() => {
+      const p = document.querySelector('[data-testid="chip-order-card-panel"]')!.getBoundingClientRect();
+      return [...document.querySelectorAll('[data-testid="chip-order-card-brands"] li')].every((li) => { const r = li.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; });
+    });
+    expect(inPanel).toBe(true);
     await page.setViewportSize({ width: 390, height: 844 });
 
     // The pay button carries the order's total.
@@ -454,12 +465,15 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.getByText('הסליקה מבוצעת באמצעות חברת הסליקה PayPlus.')).toBeVisible();
   });
 
-  test('the card panel: no wallet on the payment page → no wallet tab; the reference\'s rows and lines; every editable field white with a clear border', async ({ browser }) => {
-    const { page } = await cardPage(browser);
+  test('the card panel: no wallet on the payment page → no wallet tab; the card-brand marks PayPlus names, in the reference\'s order, beside the green line; the reference\'s rows and lines; every editable field white with a clear border', async ({ browser }) => {
+    // PayPlus's live answer of 28/11 (+ a brand with no mark of ours).
+    const { page } = await cardPage(browser, { brands: ['visa', 'mastercard', 'isracard', 'amex', 'diners', 'max'] });
     await page.goto(`${BASE}${link}`);
     // Before the window opens, the boxes really cannot be typed into — they alone look muted.
     const name = page.locator('#pp-name');
     await expect(name).toBeDisabled();
+    // No mark before PayPlus has answered.
+    await expect(page.getByTestId('chip-order-card-brands')).toHaveCount(0);
     await fillOwner(page, APT_PANEL, phone());
     await fillAddress(page);
     await expect(page.getByTestId('chip-order-card-hosted')).toHaveAttribute('data-state', 'active');
@@ -469,6 +483,21 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
 
     const panel = page.getByTestId('chip-order-card-panel');
     await expect(panel.locator('.cr-safe')).toHaveText('טופס מאובטח ומוצפן');
+    // The marks: only the brands named, in the reference's order (the first beside the green line), each a white bordered box.
+    const marks = page.getByTestId('chip-order-card-brands');
+    await expect(marks).toBeVisible();
+    await expect(marks).toHaveAttribute('aria-label', 'כרטיסים שמתקבלים');
+    expect(await marks.locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-brand')))).toEqual(['visa', 'mastercard', 'amex', 'isracard', 'diners']);
+    expect(await marks.getByRole('img').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Visa', 'Mastercard', 'American Express', 'ישראכרט', 'Diners Club']);
+    const safeBox = (await panel.locator('.cr-safe').boundingBox())!;
+    const markBoxes = await marks.locator('li').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { x: r.x, y: r.y, w: r.width, h: r.height, bg: cs.backgroundColor, b: cs.borderTopWidth }; }));
+    for (const m of markBoxes) {
+      expect(m).toMatchObject({ w: 44, h: 30, bg: 'rgb(255, 255, 255)', b: '1px' });
+      expect(Math.abs(m.y + m.h / 2 - (safeBox.y + safeBox.height / 2))).toBeLessThan(4);
+      expect(m.x + m.w).toBeLessThan(safeBox.x);
+    }
+    // RTL: visa at the start (right), diners at the end (left).
+    expect(markBoxes[0]!.x).toBeGreaterThan(markBoxes[4]!.x);
     await expect(panel.locator('.cr-secure')).toHaveText('פרטי הכרטיס נשלחים מוצפנים ישירות לחברת הסליקה ואינם עוברים או נשמרים בשרתים שלנו.');
     await expect(page.locator('#pp-id-hint')).toHaveText('נדרש על ידי חברות האשראי בישראל לאימות העסקה.');
     await expect(page.getByLabel('תעודת זהות של בעל הכרטיס')).toBeEnabled();

@@ -444,6 +444,11 @@
   .cr-methods + .cr-cardpanel, .cr-methods ~ .cr-walletpanel { margin-top: 14px; }
   .cr-safe { margin: 0; display: flex; align-items: center; gap: 6px; font: 700 12.5px "Heebo", sans-serif; color: var(--cr-green-ink); }
   .cr-safe svg { flex: none; }
+  /* The panel's head: the green line at the start, the card-brand marks at the end (28/11/2026); a narrow panel wraps the marks under it. */
+  .cr-cphead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+  .cr-brands { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+  .cr-brands li { display: grid; place-items: center; width: 44px; height: 30px; border: 1px solid var(--cr-border); border-radius: 7px; background: #fff; }
+  .cr-brands svg { display: block; }
   .cr-cardpanel .cr-secure { margin-top: 16px; line-height: 1.6; }
   .cr-cardpanel .cr-secure svg { align-self: flex-start; margin-top: 2px; }
   /* The agreement boxes: each in its own bordered row (the reference's). */

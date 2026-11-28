@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
+import { cardBrandsFrom, cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
 
 // Card payment of /chip-order — the pure part the form uses: the holder's ID
 // check, the phone 3-D Secure needs, what the customer reads when a charge is
@@ -158,5 +158,24 @@ describe('consentMissingLine — what the pay button waits for (28/11/2026)', ()
   it('nothing once every box the order needs is ticked — the renter box counts only with a renter row', () => {
     expect(consentMissingLine(true, false, false)).toBeNull();
     expect(consentMissingLine(true, true, true)).toBeNull();
+  });
+});
+
+describe('cardBrandsFrom — the marks follow what PayPlus names for the terminal (28/11/2026)', () => {
+  const init = (names: unknown[]) => ({ data: { page_expiration_time: 30, supported_cards: names.map((n) => ({ credit_card_type_name: n })) } });
+
+  it('the live answer of 28/11: all five, in the reference\'s order', () => {
+    expect(cardBrandsFrom(init(['visa', 'mastercard', 'isracard', 'amex', 'diners']))).toEqual(['visa', 'mastercard', 'amex', 'isracard', 'diners']);
+  });
+  it('only the brands named; case and spaces do not matter; an unknown one gets no mark', () => {
+    expect(cardBrandsFrom(init([' VISA ', 'Diners', 'max', 'discover']))).toEqual(['visa', 'diners']);
+  });
+  it('no list, an empty one, or another shape → no mark at all', () => {
+    expect(cardBrandsFrom({ data: { page_expiration_time: 30 } })).toEqual([]);
+    expect(cardBrandsFrom(init([]))).toEqual([]);
+    expect(cardBrandsFrom({ data: { supported_cards: 'visa' } })).toEqual([]);
+    expect(cardBrandsFrom({ data: { supported_cards: [null, 7, { name: 'visa' }] } })).toEqual([]);
+    expect(cardBrandsFrom(null)).toEqual([]);
+    expect(cardBrandsFrom(undefined)).toEqual([]);
   });
 });

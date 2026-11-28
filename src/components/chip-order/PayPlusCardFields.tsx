@@ -42,7 +42,7 @@
 // server's, from PayPlus itself (the form asks /payplus/status).
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { CARD_TEXT, hostedFieldsCss, isValidIsraeliId, type CardSession } from '@/lib/chipOrders/card';
+import { CARD_TEXT, cardBrandsFrom, hostedFieldsCss, isValidIsraeliId, type CardBrand, type CardSession } from '@/lib/chipOrders/card';
 
 /** The part of the SDK this component uses (payplus-hosted-fields 1.5.0). */
 interface FieldTarget {
@@ -149,6 +149,44 @@ function WalletTabIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" />
+    </svg>
+  );
+}
+/** A card brand's mark, drawn small for the row in the card panel's head
+ *  (28/11/2026): the shapes and colours of each brand's acceptance mark,
+ *  simplified — no image file and no request to another site. */
+const BRAND_LABEL: Record<CardBrand, string> = {
+  visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', isracard: 'ישראכרט', diners: 'Diners Club',
+};
+function BrandMark({ brand }: { brand: CardBrand }) {
+  const word = (text: string, fill: string, length: number, size = 12) => (
+    <text x="20" y="16.2" textAnchor="middle" fontFamily="Arial, Helvetica, sans-serif" fontSize={size} fontWeight="900" fill={fill} textLength={length} lengthAdjust="spacingAndGlyphs">{text}</text>
+  );
+  return (
+    <svg viewBox="0 0 40 24" width="34" height="20" role="img" aria-label={BRAND_LABEL[brand]}>
+      {brand === 'visa' && <g fontStyle="italic">{word('VISA', '#1A1F71', 31, 13)}</g>}
+      {brand === 'mastercard' && (
+        <>
+          <circle cx="15" cy="12" r="8.5" fill="#EB001B" />
+          <circle cx="25" cy="12" r="8.5" fill="#F79E1B" />
+          <path d="M20 5.13A8.5 8.5 0 0 1 20 18.87A8.5 8.5 0 0 1 20 5.13Z" fill="#FF5F00" />
+        </>
+      )}
+      {brand === 'amex' && (
+        <>
+          <rect x="3" y="3" width="34" height="18" rx="3" fill="#016FD0" />
+          {word('AMEX', '#FFFFFF', 27, 10.5)}
+        </>
+      )}
+      {brand === 'isracard' && word('ישראכרט', '#1B3F8B', 34, 10.5)}
+      {brand === 'diners' && (
+        <>
+          <circle cx="20" cy="12" r="9.5" fill="#0079BE" />
+          <circle cx="20" cy="12" r="7.5" fill="#FFFFFF" />
+          <path d="M18.4 7A5 5 0 0 0 18.4 17Z" fill="#0079BE" />
+          <path d="M21.6 7A5 5 0 0 1 21.6 17Z" fill="#0079BE" />
+        </>
+      )}
     </svg>
   );
 }
@@ -352,6 +390,8 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
   /** The holder's ID and name as last typed — kept across every reset of the block. */
   const typed = useRef({ 'pp-id': '', 'pp-name': '' });
   const [shown, setWallets] = useState<Wallets>(NO_WALLETS);
+  // The brands PayPlus named when the window last opened (none before that).
+  const [brands, setBrands] = useState<CardBrand[]>([]);
   const anyWallet = shown.google || shown.apple;
   // The two tabs (28/11/2026): the wallet tab exists only while the payment
   // page offers a wallet this device can pay with; without one it is the card.
@@ -575,6 +615,7 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
           // The 3-D Secure window is laid out by our own stylesheet (it must fit a phone).
           sdk.SetConfig('Secure3Ds.ResetStyle', true);
 
+          let named: CardBrand[] = [];
           await new Promise<void>((resolve, reject) => {
             const timer = window.setTimeout(() => reject(new Error('sdk_timeout')), timeoutMs);
             // Registered BEFORE CreatePaymentPage: the SDK runs these callbacks
@@ -583,6 +624,7 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
             sdk.InitPaymentPage.then((data) => {
               const minutes = Number((data as { data?: { page_expiration_time?: unknown } } | null)?.data?.page_expiration_time);
               if (Number.isFinite(minutes) && minutes > 0) state.expiresAt = started + minutes * 60_000;
+              named = cardBrandsFrom(data);
               window.setTimeout(() => { window.clearTimeout(timer); resolve(); }, 0);
             });
             sdk.CreatePaymentPage(session).catch((e: unknown) => { window.clearTimeout(timer); reject(e instanceof Error ? e : new Error('sdk_failed')); });
@@ -590,6 +632,7 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
           // A wallet's frame exists only when the payment page offers it (and,
           // for Apple Pay, the device can pay with it).
           setWallets({ google: document.getElementById(GOOGLE_PAY_FRAME) !== null, apple: document.getElementById(APPLE_PAY_FRAME) !== null });
+          setBrands(named);
         } catch (e) {
           if (live.current === state) closeLive();
           resetBlock();
@@ -697,7 +740,14 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
       {/* The card: one bordered panel. Hidden (never unmounted) on the wallet
           tab — the processor's frames keep what was typed. */}
       <div className="cr-cardpanel" hidden={method !== 'card'} data-testid="chip-order-card-panel">
-        <p className="cr-safe"><SmallLock />טופס מאובטח ומוצפן</p>
+        <div className="cr-cphead">
+          <p className="cr-safe"><SmallLock />טופס מאובטח ומוצפן</p>
+          {brands.length > 0 && (
+            <ul className="cr-brands" aria-label="כרטיסים שמתקבלים" data-testid="chip-order-card-brands">
+              {brands.map((b) => <li key={b} data-brand={b}><BrandMark brand={b} /></li>)}
+            </ul>
+          )}
+        </div>
         {/* Fixed markup, rendered once — see the header: the SDK owns it. */}
         <div ref={box} dangerouslySetInnerHTML={BLOCK_INNER} />
         <p className="cr-secure"><SmallLock />פרטי הכרטיס נשלחים מוצפנים ישירות לחברת הסליקה ואינם עוברים או נשמרים בשרתים שלנו.</p>

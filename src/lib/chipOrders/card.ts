@@ -227,3 +227,23 @@ export function hostedFieldsCss(pageOrigin: string, wide: boolean, withFont = tr
     `${FIELD}:focus{outline:0;box-shadow:none}`,
   ].join('');
 }
+
+/** The card-brand marks of the payment section (28/11/2026, the reference's
+ *  row above the card fields), in the reference's order. Only these have a
+ *  drawn mark; a brand PayPlus names that is not here gets none. */
+export const CARD_BRANDS = ['visa', 'mastercard', 'amex', 'isracard', 'diners'] as const;
+export type CardBrand = (typeof CARD_BRANDS)[number];
+
+/**
+ * The brands this terminal takes, from what PayPlus answered when the payment
+ * window opened — the SDK's init data, `data.supported_cards[]` with
+ * `credit_card_type_name` (seen live 28/11/2026: visa, mastercard, isracard,
+ * amex, diners). No list, or an unknown shape → none: the page never shows a
+ * brand PayPlus did not name.
+ */
+export function cardBrandsFrom(init: unknown): CardBrand[] {
+  const list = (init as { data?: { supported_cards?: unknown } } | null)?.data?.supported_cards;
+  if (!Array.isArray(list)) return [];
+  const named = new Set(list.map((c) => String((c as { credit_card_type_name?: unknown } | null)?.credit_card_type_name ?? '').trim().toLowerCase()));
+  return CARD_BRANDS.filter((b) => named.has(b));
+}
