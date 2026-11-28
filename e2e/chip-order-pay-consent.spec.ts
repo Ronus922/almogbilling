@@ -274,7 +274,7 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await pool.end();
   });
 
-  test('an owner fills top to bottom: the card is typeable before the boxes, the pay button and the wallet wait for them (un-ticking disables both again), the charge comes only after the server recorded the consent', async ({ browser }) => {
+  test('an owner fills top to bottom: the card is typeable before the boxes, the pay button waits for them (un-ticking disables it again), no wallet tab though the payment page lists Google Pay, the charge comes only after the server recorded the consent', async ({ browser }) => {
     const { page, sessions, charges, saves } = await cardPage(browser, { wallet: true });
     await page.goto(`${BASE}${link}`);
     await fillOwner(page, APT_OWN, phone());
@@ -290,35 +290,28 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     const pay = page.getByTestId('chip-order-pay');
     await expect(pay).toBeDisabled();
     await expect(page.getByTestId('chip-order-consent-missing')).toHaveText('כדי לשלם יש לסמן את תיבת האישור.');
-    // The wallet tab (28/11/2026): the wallet charges on its own click —
-    // covered and inert until the consent is recorded, with the same line;
-    // the card's pay button is not on that tab.
-    const walletTab = page.getByTestId('chip-order-method-wallet');
-    const cardTab = page.getByTestId('chip-order-method-card');
-    await walletTab.click();
-    const walletRow = page.getByTestId('chip-order-wallets');
-    await expect(walletRow).toBeVisible();
-    await expect(walletRow.locator('.cr-wallets')).toHaveAttribute('inert', '');
-    await expect(page.getByTestId('chip-order-wallets-consent')).toHaveText('כדי לשלם יש לסמן את תיבת האישור.');
-    await expect(pay).toHaveCount(0);
+    // The payment page lists Google Pay (this mock draws its frame when asked),
+    // yet no wallet is offered (28/11/2026, OFFER_WALLETS): the SDK is not
+    // asked for the wallet frame, no wallet tab, the card is the only way.
+    await expect(page.getByTestId('chip-order-method-card')).toBeVisible();
+    await expect(page.getByTestId('chip-order-method-wallet')).toHaveCount(0);
+    await expect(page.locator('#hsted-Flds--google-pay-iframe')).toHaveCount(0);
+    await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
+    await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
 
-    // Ticked: the wallet is live once the server recorded it; on the card tab the button is live.
+    // Ticked: the button is live once the server recorded it.
     await page.getByRole('checkbox', { name: AGREE }).check();
     await expect.poll(async () => (await orderState(sessions[0]!.token))?.terms).toBe(true);
-    await expect(walletRow.locator('.cr-wallets')).not.toHaveAttribute('inert', '');
-    await expect(page.getByTestId('chip-order-wallets-consent')).toHaveCount(0);
-    await cardTab.click();
     await expect(pay).toBeEnabled();
     await expect(page.getByTestId('chip-order-consent-missing')).toHaveCount(0);
     // Ticking saved the order again — the same session, the card as typed.
     expect(sessions).toHaveLength(1);
     await expect(page.locator('[data-e2e-pp="cc"]')).toHaveValue('4580458045804580');
 
-    // Un-ticked: both wait again (and the server forgets the consent).
+    // Un-ticked: it waits again (and the server forgets the consent).
     await page.getByRole('checkbox', { name: AGREE }).uncheck();
     await expect(pay).toBeDisabled();
     await expect(page.getByTestId('chip-order-consent-missing')).toBeVisible();
-    await expect(walletRow.locator('.cr-wallets')).toHaveAttribute('inert', '');
     await expect.poll(async () => (await orderState(sessions[0]!.token))?.terms).toBe(false);
 
     // Ticked and paid at once: the press records the consent first, then charges.
@@ -426,13 +419,12 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
 
   // ── Stage B: the payment section (28/11/2026, ref/chip-order/payment-section-ref.png) ──
 
-  test('the payment section: the card tab by default; the wallet tab only for a wallet PayPlus drew — side by side on a phone, stacked when they do not fit; by click and by keyboard; the pay button only on the card tab, with the order total', async ({ browser }) => {
+  test('the payment section on a phone: the card tab, chosen; the payment page lists Google Pay, yet no wallet tab and no wallet frame (28/11/2026) — the card panel and the pay button, with the order total, stay; nothing scrolls sideways', async ({ browser }) => {
     const { page } = await cardPage(browser, { phone: true, wallet: true });
     await page.goto(`${BASE}${link}`);
     const cardTab = page.getByTestId('chip-order-method-card');
     const walletTab = page.getByTestId('chip-order-method-wallet');
     const cardRadio = page.getByRole('radio', { name: /כרטיס אשראי/ });
-    const walletRadio = page.getByRole('radio', { name: /ארנק דיגיטלי/ });
     // Before the payment window: the card tab alone, chosen.
     await expect(cardTab).toContainText('כרטיס אשראי');
     await expect(cardTab).toContainText('מזינים כאן, בלי לצאת מהאתר');
@@ -442,17 +434,16 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await fillAddress(page);
     await expect(page.getByTestId('chip-order-card-hosted')).toHaveAttribute('data-state', 'active');
 
-    // PayPlus drew a wallet: its tab, naming only that wallet, beside the card's.
-    await expect(walletTab).toContainText('ארנק דיגיטלי');
-    await expect(walletTab).toContainText('Google Pay');
-    await expect(walletTab).not.toContainText('Apple Pay');
-    await expect(walletTab).not.toContainText('bit');
-    let [a, b] = [await cardTab.boundingBox(), await walletTab.boundingBox()];
-    expect(Math.abs(a!.y - b!.y)).toBeLessThan(2);
-    // Too narrow for both: stacked, and nothing scrolls sideways.
+    // The window is open (the card frames are in): still the card alone. A
+    // wallet PayPlus lists is not offered — the SDK was not asked for its frame.
+    await expect(page.locator('[data-e2e-pp="cc"]')).toHaveCount(1);
+    await expect(walletTab).toHaveCount(0);
+    await expect(page.locator('#hsted-Flds--google-pay-iframe')).toHaveCount(0);
+    await expect(cardRadio).toBeChecked();
+    await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
+    await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
+    await expect(page.getByTestId('chip-order-wallet-mode')).toHaveCount(0);
     await page.setViewportSize({ width: 340, height: 800 });
-    [a, b] = [await cardTab.boundingBox(), await walletTab.boundingBox()];
-    expect(b!.y).toBeGreaterThan(a!.y + a!.height - 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.setViewportSize({ width: 390, height: 844 });
 
@@ -461,21 +452,6 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     expect(total).toBeGreaterThan(0);
     await expect(page.getByTestId('chip-order-pay')).toHaveText(`תשלום מאובטח · ${total} ₪`);
     await expect(page.getByText('הסליקה מבוצעת באמצעות חברת הסליקה PayPlus.')).toBeVisible();
-
-    // The wallet tab: the card panel and the pay button go, the wallet buttons come.
-    await walletTab.click();
-    await expect(walletRadio).toBeChecked();
-    await expect(page.getByTestId('chip-order-card-panel')).toBeHidden();
-    await expect(page.getByTestId('chip-order-wallet-panel')).toBeVisible();
-    await expect(page.getByTestId('chip-order-pay')).toHaveCount(0);
-    await expect(page.getByTestId('chip-order-wallet-mode')).toBeVisible();
-    // Back by keyboard — one radio group: the card panel as it was typed.
-    await walletRadio.focus();
-    await page.keyboard.press('ArrowUp');
-    await expect(cardRadio).toBeChecked();
-    await expect(page.getByTestId('chip-order-card-panel')).toBeVisible();
-    await expect(page.getByTestId('chip-order-wallet-panel')).toBeHidden();
-    await expect(page.getByTestId('chip-order-pay')).toBeVisible();
   });
 
   test('the card panel: no wallet on the payment page → no wallet tab; the reference\'s rows and lines; every editable field white with a clear border', async ({ browser }) => {

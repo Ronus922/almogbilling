@@ -165,6 +165,16 @@ export type PayMethod = 'card' | 'wallet';
 const WALLET_INNER = { __html: WALLET_HTML };
 const GOOGLE_PAY_FRAME = 'hsted-Flds--google-pay-iframe';
 const APPLE_PAY_FRAME = 'hsted-Flds--apple-pay-iframe';
+/** No wallet is offered (28/11/2026, live on a desktop: the wallet tab with an
+ *  empty area and nothing to press). PayPlus draws the wallet button inside its
+ *  own frame — another origin, which this page cannot look into — and decides
+ *  there whether to draw it, without telling the page: its SDK adds the Google
+ *  Pay frame whenever the payment page lists Google Pay, and in production the
+ *  frame asks Google for Android device tokens only (CRYPTOGRAM_3DS), so on a
+ *  computer it draws nothing. A frame that exists says nothing, and there is no
+ *  other signal; until PayPlus gives one (docs/chip-orders.md, "ארנק דיגיטלי"),
+ *  the SDK is not asked for the wallet frames and the card is the only way. */
+const OFFER_WALLETS = false;
 
 const INIT_TIMEOUT_MS = 25_000;
 /** The first try, with the font in the style: the frames answer within a
@@ -483,7 +493,7 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
 
   useImperativeHandle(ref, () => ({
     async open(session, holderPhone) {
-      const withWallets = wallets !== undefined;
+      const withWallets = wallets !== undefined && OFFER_WALLETS;
       const wide = window.matchMedia('(min-width: 621px)').matches;
       const styled = hostedFieldsCss(window.location.origin, wide, true);
       const plain = hostedFieldsCss(window.location.origin, wide, false);
