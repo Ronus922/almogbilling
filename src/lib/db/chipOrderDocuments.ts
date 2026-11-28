@@ -297,6 +297,9 @@ export interface DocumentSource {
     total: number;
   };
   items: { apartment_number: string; chips_count: number; unit_price: number; threshold: number; price_above: number }[];
+  /** The first chip holder of the order (its first row) — the name on the
+   *  document when the order has none of its own (28/11/2026). */
+  firstHolderName: string | null;
   /** kind 'credit': the invoice row it cancels. */
   original: { id: string; status: DocStatus; morning_docs: IssuedMorningDoc[] } | null;
 }
@@ -316,13 +319,19 @@ export async function getDocumentSource(row: Pick<ClaimedDocument, 'order_id' | 
       [row.order_id],
     )
   ).rows;
+  const firstHolderName = (
+    await queryOne<{ full_name: string }>(
+      `select full_name from public.chip_order_holders where order_id = $1 order by position, created_at limit 1`,
+      [row.order_id],
+    )
+  )?.full_name ?? null;
   const original = row.credit_of
     ? await queryOne<{ id: string; status: DocStatus; morning_docs: IssuedMorningDoc[] }>(
       `select id, status, morning_docs from public.chip_order_documents where id = $1`,
       [row.credit_of],
     )
     : null;
-  return { order, items, original };
+  return { order, items, firstHolderName, original };
 }
 
 export interface OrderDocumentSummary {

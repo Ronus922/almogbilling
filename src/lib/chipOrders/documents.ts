@@ -3,14 +3,15 @@ import { logger } from '@/lib/logger';
 import { alertChipOrderAdmins } from './alerts';
 import {
   claimDueDocuments, failDocument, getDocumentSource, hasDueDocuments, markDocumentIssued, postponeDocument,
-  recordDocumentProgress, renewDocumentClaim, rescheduleDocument, type ClaimedDocument, type DocumentEmail, type IssuedMorningDoc,
+  recordDocumentProgress, renewDocumentClaim, rescheduleDocument, type ClaimedDocument, type DocumentEmail, type DocumentSource,
+  type IssuedMorningDoc,
 } from '@/lib/db/chipOrderDocuments';
 import {
   createDocument, morningConfig, MorningApiError, readBusinessProfile, searchDocuments,
   type MorningBusinessProfile, type MorningConfig,
 } from '@/lib/morning/client';
 import {
-  buildCreditBodies, buildInvoiceBody, chooseDocumentType, DocumentBuildError, incomeLinesOf, israelDate,
+  buildCreditBodies, buildInvoiceBody, chooseDocumentType, documentClientName, DocumentBuildError, incomeLinesOf, israelDate,
   BUSINESS_TYPE_LABEL, DOC_TYPE_LABEL, type DocClient, type DocPaymentMethod, type DocTypeChoice, type MorningDocType,
 } from '@/lib/morning/documents';
 
@@ -108,9 +109,16 @@ async function alertAdmins(row: Pick<ClaimedDocument, 'id' | 'order_id' | 'kind'
   });
 }
 
-function clientOf(o: { full_name: string; email: string | null; phone_e164: string | null; address_street: string | null; address_city: string | null; address_zip: string | null }): DocClient {
+/** The client of every document of the order — invoice, 330 and negative 400
+ *  alike: the orderer, with the orderer's email, phone and address (28/11/2026:
+ *  the name through documentClientName — never the product). */
+function clientOf(src: Pick<DocumentSource, 'order' | 'items' | 'firstHolderName'>): DocClient {
+  const o = src.order;
   const phone = o.phone_e164 && /^\+9725\d{8}$/.test(o.phone_e164) ? `0${o.phone_e164.slice(4)}` : o.phone_e164;
-  return { name: o.full_name, email: o.email, phone, street: o.address_street, city: o.address_city, zip: o.address_zip };
+  const name = documentClientName({
+    ordererName: o.full_name, firstHolderName: src.firstHolderName, apartments: src.items.map((i) => i.apartment_number), orderNumber: o.order_number,
+  });
+  return { name, email: o.email, phone, street: o.address_street, city: o.address_city, zip: o.address_zip };
 }
 
 /** What Morning is asked to do with the document's email (27/11/2026). The
@@ -152,7 +160,7 @@ async function issueOne(cfg: MorningConfig, choice: DocTypeChoice & { docType: M
   };
   const lines = incomeLinesOf(src.items.map((i) => ({ chipsCount: i.chips_count, unitPrice: i.unit_price, threshold: i.threshold, priceAbove: i.price_above })));
   const apartments = src.items.map((i) => i.apartment_number);
-  const client = clientOf(src.order);
+  const client = clientOf(src);
   // Search Morning before posting whenever an earlier attempt may have reached
   // it: a run that never finished, or ANY earlier attempt (a timeout or a 5xx
   // can come back after Morning already created the document) — also one

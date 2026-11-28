@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildCreditBodies, buildInvoiceBody, chooseDocumentType, documentDescription, DocumentBuildError, incomeLinesOf,
+  buildCreditBodies, buildInvoiceBody, chooseDocumentType, documentClientName, documentDescription, DocumentBuildError, incomeLinesOf,
   israelDate, MORNING_PAYMENT_TYPE, type CreditInput, type InvoiceInput,
 } from '@/lib/morning/documents';
 
@@ -81,6 +81,26 @@ describe('documentDescription and israelDate', () => {
     expect(israelDate(new Date('2026-07-01T20:59:00Z'))).toBe('2026-07-01');
     expect(israelDate(new Date('2026-07-01T21:30:00Z'))).toBe('2026-07-02');
     expect(israelDate()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe('documentClientName — the document is made out to the person who ordered, never to the product (28/11/2026)', () => {
+  const base = { ordererName: 'דנה בדיקה', firstHolderName: 'יוסי מחזיק', apartments: ['1210'], orderNumber: 1039 };
+  it('the orderer\'s name as the order holds it (trimmed)', () => {
+    expect(documentClientName(base)).toBe('דנה בדיקה');
+    expect(documentClientName({ ...base, ordererName: '  דנה בדיקה  ' })).toBe('דנה בדיקה');
+  });
+  it('no orderer name (null, empty, spaces) → the first chip holder\'s name', () => {
+    for (const ordererName of [null, '', '   ']) expect(documentClientName({ ...base, ordererName })).toBe('יוסי מחזיק');
+  });
+  it('neither → "דירה N"; several apartments → "דירות N, M" (each once); none at all → "הזמנה N"', () => {
+    expect(documentClientName({ ...base, ordererName: null, firstHolderName: ' ' })).toBe('דירה 1210');
+    expect(documentClientName({ ...base, ordererName: '', firstHolderName: null, apartments: ['12', '14', '12'] })).toBe('דירות 12, 14');
+    expect(documentClientName({ ...base, ordererName: null, firstHolderName: null, apartments: [] })).toBe('הזמנה 1039');
+  });
+  it('never the product name, whatever is missing', () => {
+    const cases = [base, { ...base, ordererName: null }, { ...base, ordererName: null, firstHolderName: null }, { ...base, ordererName: null, firstHolderName: null, apartments: [] }];
+    for (const c of cases) expect(documentClientName(c)).not.toMatch(/כרטיס/);
   });
 });
 
