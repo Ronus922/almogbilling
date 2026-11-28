@@ -4,6 +4,7 @@ import { logger } from '@/lib/logger';
 import { queryOne } from '@/lib/db';
 import { writeAudit } from '@/lib/db/audit';
 import { alertChipOrderAdmins } from './alerts';
+import { CHIP_ORDER_CONSENT_MISSING_LABEL } from './orderRows';
 import { getCardOrderByNumber, listRecentCardSessions, recordCardFailure, recordCardPayment, type CardOrder } from '@/lib/db/chipOrderCard';
 import {
   isApprovedCharge, lookupPaymentRequest, payplusConfigFor, viewTransactions, type PayPlusConfig, type PayPlusMode, type PayPlusTransaction,
@@ -180,6 +181,11 @@ async function alertUnknownOrder(cfg: PayPlusConfig, tx: PayPlusTransaction, ord
   });
 }
 
+/** A card payment that came while the order's agreement boxes were not
+ *  recorded (28/11/2026): the page records them before it charges, so only a
+ *  page that skipped that step gets here. */
+const CONSENT_MISSING_ALERT = `התשלום התקבל וההזמנה סומנה „שולם” כרגיל, אבל תיבות האישור של הטופס לא נרשמו בשרת לפני החיוב. בלשונית „הזמנות” היא מסומנת „${CHIP_ORDER_CONSENT_MISSING_LABEL}” — יש לוודא את הפרטים מול המזמין.`;
+
 const ANOMALY_TEXT: Record<string, string> = {
   duplicate_charge: 'התקבל חיוב שני על הזמנה שכבר שולמה — יש לזכות אותו ב-PayPlus.',
   amount_mismatch: 'התקבל חיוב בסכום שאינו סכום ההזמנה — ההזמנה לא סומנה „שולם”. יש לבדוק ב-PayPlus ולזכות.',
@@ -257,6 +263,19 @@ export async function applyPayPlusTransaction(cfg: PayPlusConfig, tx: PayPlusTra
     case 'paid':
       if (tx.payments !== null && tx.payments > 1) {
         logger.error('[chip-order] payplus charge in more than one payment', { orderNumber, payments: tx.payments });
+      }
+      if (outcome.consentMissing) {
+        // Paid all the same (the money is never lost); the Orders tab tags it,
+        // and the admins are told once (production only — the sandbox is a test).
+        logger.warn('[chip-order] card payment for an order whose agreement boxes were not recorded', { orderNumber, source, env: cfg.mode });
+        if (cfg.mode === 'production') {
+          await alertChipOrderAdmins({
+            orderId: outcome.orderId,
+            title: `הזמנה ${orderNumber} שולמה בלי אישור התנאים`,
+            message: CONSENT_MISSING_ALERT,
+            dedupeKey: `chip_card_consent_missing:${tx.uid}`,
+          });
+        }
       }
       return { kind: 'paid', orderId: outcome.orderId, transitioned: true };
     case 'already_paid':

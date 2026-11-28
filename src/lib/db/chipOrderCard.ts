@@ -51,8 +51,9 @@ export interface CardOrder {
   card_failure_reason: string | null;
   /** Decision 3.5 (27/11/2026): the order page's agreement boxes are recorded
    *  on the order — "the details are correct" always, the renter commitment
-   *  when the order has a renter row. A web order opens no payment window
-   *  until both stand (consentMissing). */
+   *  when the order has a renter row. Since 28/11/2026 (Ronen) they gate the
+   *  CHARGE, not the payment window: the page records them before it charges,
+   *  and a test order is not finished until both stand (consentMissing). */
   terms_accepted: boolean;
   renter_terms_ok: boolean;
   /** Every renter row of the form holds its lease (2.2, 27/11/2026). */
@@ -76,10 +77,19 @@ const CARD_ORDER_SQL = `
 export const CONSENT_REQUIRED = 'יש לסמן את תיבות האישור שמתחת לשדות התשלום לפני התשלום.';
 
 /** A web order whose agreement boxes are not recorded (decision 3.5) — the
- *  server's own check of what the page's pay button already demands. */
+ *  server's own check of what the page's pay button already demands. Since
+ *  28/11/2026 it no longer stops a payment window (the card is typed before
+ *  the boxes); a card payment that arrives without it is still paid, and
+ *  flagged for the staff (recordCardPayment). */
 export function consentMissing(order: Pick<CardOrder, 'source' | 'terms_accepted' | 'renter_terms_ok'>): boolean {
   return order.source === 'web' && (!order.terms_accepted || !order.renter_terms_ok);
 }
+
+/** A paid order whose card payment came while its agreement boxes were not
+ *  recorded (28/11/2026): its 'paid' audit row says so (recordCardPayment). */
+export const CONSENT_MISSING_SQL = `exists (select 1 from public.audit_log a
+                    where a.entity_type = 'chip_order' and a.entity_id = o.id::text
+                      and a.action = 'paid' and a.metadata->>'consent_missing' = 'true')`;
 
 /** What the payment step answers while leaseMissing. */
 export const LEASE_REQUIRED = 'נדרש לצרף חוזה או הסכם ניהול לכל שוכר לפני התשלום.';
@@ -205,8 +215,10 @@ export interface CardCharge {
 }
 
 export type CardPaymentOutcome =
-  /** This call moved the order to paid. */
-  | { kind: 'paid'; orderId: string }
+  /** This call moved the order to paid. `consentMissing`: a web order whose
+   *  agreement boxes were not recorded when the money came (28/11/2026) —
+   *  paid all the same, and flagged for the staff. */
+  | { kind: 'paid'; orderId: string; consentMissing: boolean }
   /** The same transaction again — nothing changed. */
   | { kind: 'already_paid'; orderId: string }
   /** A SECOND approved charge on an order that is already paid (or closed). */
@@ -226,6 +238,12 @@ export type CardPaymentOutcome =
  * order always has it. Nothing here trusts the browser — the caller got
  * `charge` from the processor.
  *
+ * A web order paid while its agreement boxes are not recorded (the page
+ * records them before it charges, so only a page that skipped that step gets
+ * here — 28/11/2026, Ronen): the payment is never lost — the order is paid as
+ * usual — and its 'paid' audit row carries `consent_missing: true`, which the
+ * Orders tab shows as a tag (CONSENT_MISSING_SQL).
+ *
  * Refused, with the order left exactly as it was:
  *   - a sandbox charge for an order that is not a test order (and a
  *     production charge for a test order);
@@ -242,10 +260,13 @@ export async function recordCardPayment(
     const o = (
       await client.query<{
         id: string; status: ChipOrderStatus; source: string; is_test: boolean; total: number;
-        card_env: CardEnv | null; card_transaction_uid: string | null;
+        card_env: CardEnv | null; card_transaction_uid: string | null; terms_accepted: boolean; renter_terms_ok: boolean;
       }>(
-        `select id, status, source, is_test, total::float8 as total, card_env, card_transaction_uid
-           from public.chip_orders where order_number = $1 for update`,
+        `select o.id, o.status, o.source, o.is_test, o.total::float8 as total, o.card_env, o.card_transaction_uid,
+                o.terms_accepted_at is not null as terms_accepted,
+                (o.renter_terms_accepted_at is not null
+                  or not exists (select 1 from public.chip_order_holders h where h.order_id = o.id and h.role = 'tenant')) as renter_terms_ok
+           from public.chip_orders o where o.order_number = $1 for update of o`,
         [charge.orderNumber],
       )
     ).rows[0];
@@ -263,6 +284,7 @@ export async function recordCardPayment(
     if (o.card_transaction_uid === charge.transactionUid) return { kind: 'already_paid', orderId: o.id } as const;
     if (o.status !== 'pending_payment') return { kind: 'duplicate_charge', orderId: o.id } as const;
     if (agorot(charge.amount) !== agorot(o.total)) return { kind: 'amount_mismatch', orderId: o.id, expected: o.total } as const;
+    const noConsent = consentMissing(o);
 
     // A web order starts its 72 working hours now; a reception order (paid at
     // the desk, 26/11/2026) has no due date — its chips are issued by the save
@@ -285,6 +307,7 @@ export async function recordCardPayment(
       metadata: {
         source, provider: 'payplus', env: charge.env, transaction_uid: charge.transactionUid,
         amount: charge.amount, approval_number: charge.approvalNumber,
+        ...(noConsent ? { consent_missing: true } : {}),
       },
     });
     // The Morning document of the payment, queued with it (26/11/2026). A test
@@ -304,7 +327,7 @@ export async function recordCardPayment(
         ...(o.source === 'reception' ? { delayMinutes: RECEPTION_INVOICE_HOLD_MINUTES } : {}),
       });
     }
-    return { kind: 'paid', orderId: o.id } as const;
+    return { kind: 'paid', orderId: o.id, consentMissing: noConsent } as const;
   });
 }
 

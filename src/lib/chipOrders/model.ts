@@ -379,6 +379,9 @@ export interface ChipOrderRow {
   /** "סגירה ידנית" (27/11/2026): the step a super admin closed by hand —
    *  tagged "נסגרה ידנית" for good. Null = it was not. */
   closed_by_hand_step?: CloseByHandStep | null;
+  /** Paid by card while its agreement boxes were not recorded (28/11/2026):
+   *  tagged "שולם בלי אישור התנאים". */
+  consent_missing?: boolean;
 }
 
 /** One "פרטי הזמנה" section of the issue window: an OPEN order of the same

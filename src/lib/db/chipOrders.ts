@@ -10,7 +10,7 @@ import { writeAuditInTx } from '@/lib/db/audit';
 import { deactivateChipInTx } from '@/lib/db/chips';
 import { forgetLeaseUploads } from '@/lib/db/chipLeaseUploads';
 import { enqueueDocumentInTx, getInvoiceRowOfOrderInTx } from '@/lib/db/chipOrderDocuments';
-import { SESSION_LOOKUP_MINUTES } from '@/lib/db/chipOrderCard';
+import { CONSENT_MISSING_SQL, SESSION_LOOKUP_MINUTES } from '@/lib/db/chipOrderCard';
 import { israelDate } from '@/lib/morning/documents';
 import { chipOrderMatchStatus } from '@/lib/chipOrders/match';
 import { PICKUP_ORDERER_KEY, isPickupPersonKey } from '@/lib/chipOrders/pickup';
@@ -508,6 +508,8 @@ const ORDER_ROW_SELECT = `
             case when o.cancel_completed_at is null then o.payplus_reversal_kind end as payplus_reversal_kind,
             (o.cancel_completed_at is not null) as cancel_completed,
             o.closed_by_hand_step,
+            -- Paid by card while the agreement boxes were not recorded (28/11/2026).
+            ${CONSENT_MISSING_SQL} as consent_missing,
             -- The three notes (27/11/2026) and the card numbers of the line —
             -- what the row's note icons and the "נאסף" confirmation show.
             o.orderer_note, o.guard_note, o.delivery_note, o.delivery_note_by_name, o.delivery_note_at,

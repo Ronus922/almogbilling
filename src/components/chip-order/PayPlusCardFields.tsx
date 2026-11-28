@@ -294,6 +294,9 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
     armed: boolean;
     /** A tap on the wallet row while it is not armed. */
     onGate: () => void;
+    /** Why the row is covered, said under it — the agreement boxes still
+     *  missing (28/11/2026). Null = nothing to say. */
+    note?: string | null;
   };
 }>(function PayPlusCardFields({ active, onEvent, wallets }, ref) {
   const box = useRef<HTMLDivElement>(null);
@@ -635,6 +638,9 @@ export const PayPlusCardFields = forwardRef<CardFieldsHandle, {
             <button type="button" className="cr-wallet-gate" aria-label={CARD_TEXT.walletGate} onClick={wallets.onGate} />
           )}
         </div>
+      )}
+      {wallets && anyWallet && !walletsArmed && wallets.note && (
+        <p className="cr-consentline" data-testid="chip-order-wallets-consent">{wallets.note}</p>
       )}
       {anyWallet && <p className="cr-walletsep"><span>{CARD_TEXT.walletDivider}</span></p>}
       {/* Fixed markup, rendered once — see the header: the SDK owns it. */}

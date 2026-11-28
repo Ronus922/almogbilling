@@ -285,6 +285,9 @@
   .cr-submit:hover { background: var(--cr-brand-dark); }
   .cr-submit:active { transform: scale(.985); }
   .cr-submit:disabled { opacity: .45; cursor: default; box-shadow: none; }
+  /* What the pay button — and the wallet row — still waits for: the agreement
+     boxes (28/11/2026). The card is typed before them; only the charge waits. */
+  .cr-consentline { margin: 10px 0 0; text-align: center; font: 700 13px/1.5 "Heebo", sans-serif; color: var(--cr-amber-ink); }
 
   /* What went wrong — above the pay button; at the top of the payment section
      for an automatic save that failed (.cr-alert-top). */

@@ -59,7 +59,12 @@ export function searchHitPeople(row: Searchable, query: string): string[] {
  *  form with no code step, 26/11/2026), a message to the orderer that
  *  failed to go out, and — first, in red — a paid order PayPlus shows
  *  cancelled or refunded that waits for "ביטול וזיכוי" (27/11/2026). */
-export type ChipOrderTag = 'payplus_reversed' | 'closed_by_hand' | 'delivered' | 'reception' | 'extra' | 'test' | 'phone_unverified' | 'notify_failed';
+export type ChipOrderTag = 'payplus_reversed' | 'consent_missing' | 'closed_by_hand' | 'delivered' | 'reception' | 'extra' | 'test' | 'phone_unverified' | 'notify_failed';
+
+/** A web order paid by card while its agreement boxes were not recorded on the
+ *  server (28/11/2026, Ronen): the payment is kept — the order is paid as
+ *  usual — and the staff see this tag (and the admins got one alert). */
+export const CHIP_ORDER_CONSENT_MISSING_LABEL = 'שולם בלי אישור התנאים';
 
 /** A web order that was handed over (27/11/2026, Ronen): it left the Orders
  *  tab, and the tab shows it again only when searched by its number — or
@@ -68,6 +73,7 @@ export const CHIP_ORDER_DELIVERED_LABEL = 'נמסרה';
 
 export const CHIP_ORDER_TAG_LABEL: Record<ChipOrderTag, string> = {
   payplus_reversed: PAYPLUS_REVERSAL_LABEL,
+  consent_missing: CHIP_ORDER_CONSENT_MISSING_LABEL,
   // "סגירה ידנית" of a stuck "ביטול וזיכוי" (27/11/2026) — a permanent mark.
   closed_by_hand: CLOSED_BY_HAND_LABEL,
   delivered: CHIP_ORDER_DELIVERED_LABEL,
@@ -80,11 +86,12 @@ export const CHIP_ORDER_TAG_LABEL: Record<ChipOrderTag, string> = {
 };
 
 type Tagged = Pick<ChipOrderRow, 'is_test' | 'phone_verified' | 'has_failed_notification'>
-  & Partial<Pick<ChipOrderRow, 'source' | 'status' | 'extra_of_order_number' | 'payplus_reversal_kind' | 'closed_by_hand_step'>>;
+  & Partial<Pick<ChipOrderRow, 'source' | 'status' | 'extra_of_order_number' | 'payplus_reversal_kind' | 'closed_by_hand_step' | 'consent_missing'>>;
 
 export function chipOrderRowTags(row: Tagged): ChipOrderTag[] {
   const tags: ChipOrderTag[] = [];
   if (row.payplus_reversal_kind) tags.push('payplus_reversed');
+  if (row.consent_missing) tags.push('consent_missing');
   if (row.closed_by_hand_step) tags.push('closed_by_hand');
   // A reception order is collected the moment it is made: "קבלה" says it.
   if (row.source === 'web' && row.status === 'collected') tags.push('delivered');

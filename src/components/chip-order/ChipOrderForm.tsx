@@ -31,12 +31,20 @@
 // Card payment (`cardPayment`). A payment session can only be opened for an
 // order that exists, at the amount the server computed for it. So the order
 // is SAVED by itself (awaiting payment) shortly after the last change, once
-// the details are complete and valid — the agreement boxes gate the payment,
-// not the save — and saved again (the same order, by its tracking token)
-// whenever they change. After a save the card fields open for it; when the
-// saved total moves, they are opened again for the new amount (the
+// the details are complete and valid — for a renter row, with its lease, which
+// travels with that save — and saved again (the same order, by its tracking
+// token) whenever they change. After a save the card fields open for it; when
+// the saved total moves, they are opened again for the new amount (the
 // processor's frames start empty, and the page says so). Until the first
-// save the card boxes are drawn but cannot be typed into. The total and the
+// save the card boxes are drawn but cannot be typed into.
+// THE AGREEMENT BOXES GATE THE CHARGE, NOT THE CARD (28/11/2026, Ronen): the
+// resident fills the form top to bottom, the card included, and only the pay
+// button — disabled, with a line saying which box is missing — and the wallet
+// buttons wait for them. Ticking a box saves the order again (the server
+// records it, and says so — `consented`); the press saves it first when that
+// save has not happened yet, and charges only once the server confirmed. A
+// save that fails charges nothing, says why, and keeps everything typed.
+// Un-ticking disables the button and the wallets again. The total and the
 // pay button show what will be charged: the server prices every save, at the
 // price per chip of /settings NOW — once saved, its price is the one shown,
 // and when it is not the page's, the new amount is said before any charge.
@@ -44,8 +52,8 @@
 // what was not saved yet, and charges through the hosted fields — unless that
 // save changed the amount, or the fields were not open yet: then they open,
 // and the button stops there. The wallet buttons are live only when the pay
-// button would charge at once (complete, saved, agreed, nothing in flight);
-// a tap on them before that shows what is missing.
+// button would charge at once (complete, saved, the boxes recorded on the
+// server, nothing in flight); a tap on them before that shows what is missing.
 // A refused charge shows a Hebrew line and leaves everything as typed; an
 // expired session or one out of attempts is reopened from the same button.
 // The confirmation screen appears only after the SERVER says the order is
@@ -65,7 +73,7 @@ import {
 import { leaseFileProblem } from '@/lib/chipOrders/lease';
 import { CONTACT_TEXT, contactErrors, contactFieldKey, isEmail } from '@/lib/chipOrders/contact';
 import {
-  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, sdkSaysPageExpired, sdkSaysRefused,
+  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
 import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
@@ -122,8 +130,9 @@ interface SavedOrder {
   leases: Map<number, { file: File; key: string }>;
   /** The orderer's phone as the processor wants it (3-D Secure). */
   holderPhone: string;
-  /** The agreement boxes were ticked in that save (decision 3.5, 27/11/2026):
-   *  the server opens no payment window for the order before they are. */
+  /** The server answered that the agreement boxes stand on the order after
+   *  that save (decision 3.5, 27/11/2026; since 28/11/2026 they gate the
+   *  charge, not the window): no charge before this is true. */
   consented: boolean;
   /** The rows as saved — the confirmation's summary. */
   confirmed: ConfirmedRow[];
@@ -162,7 +171,7 @@ const APT_MAX = CHIP_ORDER_LIMITS.maxChipsPerApartment;
 const NOTE_MAX = CHIP_ORDER_LIMITS.customerNoteMax;
 /** The server's rule for a person's name (chipOrderSubmitSchema). */
 const NAME_LETTERS = /^[\p{L}\p{M}\s'׳"״.\-]+$/u;
-/** The agreement boxes: they gate the payment, not the save. */
+/** The agreement boxes: they gate the charge — not the save, not the card. */
 const BOX_KEYS = new Set(['agree', 'agreeRent']);
 
 /** Two sums are the same to the agora. */
@@ -299,6 +308,8 @@ interface SaveAnswer {
   orderNumber?: number;
   total?: number;
   leaseKeys?: (string | null)[];
+  /** The agreement boxes stand on the order after this save. */
+  consented?: boolean;
 }
 
 // ── Icons of the reference (inline, as drawn there) ─────────────────────────
@@ -457,9 +468,12 @@ export function ChipOrderForm({
     ...qtyErrors,
   };
   // The wallet buttons charge at once, with no hook: live only when the pay
-  // button would charge at once too.
+  // button would charge at once too — the boxes recorded on the server.
   const walletsArmed = cardPayment && phase === 'ready' && !busy && !saving && !dirty && formValid
-    && saved !== null && session !== null && session.trackingToken === saved.trackingToken && session.amount === saved.total;
+    && saved !== null && saved.consented
+    && session !== null && session.trackingToken === saved.trackingToken && session.amount === saved.total;
+  // What the pay button (and the wallets) still wait for: the boxes.
+  const consentLine = consentMissingLine(agree, hasRenter, agreeRent);
 
   // ── The automatic save (card payment only) ───────────────────────────────
   const autoSave = cardPayment && done === null && detailsValid && dirty && !busy && !saving
@@ -563,24 +577,20 @@ export function ChipOrderForm({
     });
     const fd = new FormData();
     fd.append('order', JSON.stringify({ ...body, rows: sentRows, ...(prev ? { trackingToken: prev.trackingToken } : {}) }));
-    // THE FILES TRAVEL ONLY WITH THE SAVE THAT CONTINUES TO PAYMENT (2.2,
-    // Ronen 27/11/2026): while the resident fills the form, a chosen lease
-    // stays in the browser — the automatic saves of the details carry none.
-    // It is sent together with the order once the agreement boxes are ticked
-    // on a complete form: the save that records them is the one the card
-    // fields open with (a payment window is opened only for an order that
-    // holds every lease — the server checks it). A file the server already
-    // holds is named by its key instead.
-    const continuing = v.agree && (!v.rows.some((r) => r.role === 'tenant') || v.agreeRent);
+    // THE FILES TRAVEL ONLY WITH THE ORDER (2.2, Ronen 27/11/2026): while
+    // the resident fills the form, a chosen lease stays in the browser. It is
+    // sent with the first save of the complete details — a save happens only
+    // then — which is the one the payment window opens with (28/11/2026: no
+    // longer waiting for the agreement boxes; the server opens no window for
+    // a renter row without its lease). A file the server already holds is
+    // named by its key instead.
     let files = 0;
-    if (continuing) {
-      v.rows.forEach((row, i) => {
-        if (row.role === 'tenant' && row.file && !('leaseKey' in sentRows[i])) {
-          fd.append(`lease_${i}`, row.file);
-          files += 1;
-        }
-      });
-    }
+    v.rows.forEach((row, i) => {
+      if (row.role === 'tenant' && row.file && !('leaseKey' in sentRows[i])) {
+        fd.append(`lease_${i}`, row.file);
+        files += 1;
+      }
+    });
 
     const fail = (message: string | null): null => {
       // The same content is not saved again by itself — the next change or press does.
@@ -621,7 +631,7 @@ export function ChipOrderForm({
           total: priced,
           unitPrice: chips > 0 ? priced / chips : pricing.unitPrice,
           hash: sentHash,
-          consented: v.agree && (!v.rows.some((r) => r.role === 'tenant') || v.agreeRent),
+          consented: data.consented === true,
           leases,
           holderPhone: cardHolderPhone(toPortalE164(v.phone)),
           confirmed: v.rows.map((r) => ({ apartment: r.apt, name: r.name.trim(), role: r.role, qty: r.qty })),
@@ -713,9 +723,7 @@ export function ChipOrderForm({
   /** After an automatic save: the card fields follow the saved order — opened
    *  the first time, opened again when its total (or the order) changed. */
   async function syncSession(order: SavedOrder): Promise<void> {
-    // Before the agreement boxes are ticked the server opens no window: the
-    // fields open with the save that records them.
-    if (!order.consented) return;
+    // The agreement boxes do not gate the window (28/11/2026): only the charge.
     const p = phaseRef.current;
     if (p === 'opening') {
       reopenWanted.current = true;
@@ -939,6 +947,13 @@ export function ChipOrderForm({
       setBusy(false);
     }
     if (!order || !cardPayment) return;
+    // No charge before the server confirmed the agreement boxes (28/11/2026):
+    // the save above recorded them — or, when it says otherwise, nothing is
+    // charged and everything typed stays.
+    if (!order.consented) {
+      setServerError(CARD_TEXT.consentNotRecorded);
+      return;
+    }
     // The button showed another amount than the order was saved at (the price
     // per chip changed since): nothing is charged before the new one is said.
     const moved = !sameAmount(order.total, total);
@@ -982,7 +997,7 @@ export function ChipOrderForm({
     : secure3d ? CARD_TEXT.secure3d
       : phase === 'opening' ? CARD_TEXT.loading
         : phase === 'verifying' ? CARD_TEXT.verifying
-          : cardNote ?? (phase === 'none' ? (saved && !saved.consented ? CARD_TEXT.consent : CARD_TEXT.idle) : null);
+          : cardNote ?? (phase === 'none' ? CARD_TEXT.idle : null);
   const buttonBusy = busy || PHASE_BUSY.includes(phase);
   const buttonText = CARD_BUTTON[phase];
 
@@ -1222,7 +1237,7 @@ export function ChipOrderForm({
             ref={cardRef}
             active={phase === 'ready' || phase === 'paying'}
             onEvent={onCardEvent}
-            wallets={{ armed: walletsArmed, onGate: onWalletGate }}
+            wallets={{ armed: walletsArmed, onGate: onWalletGate, note: consentLine }}
           />
           {cardHint && <p className="cr-pphint" role="status" data-testid="chip-order-card-hint">{cardHint}</p>}
           {secure3d && <div className="cr-3ds-backdrop" aria-hidden="true" />}
@@ -1265,13 +1280,15 @@ export function ChipOrderForm({
             </div>
           )}
 
-          <button type="submit" className="cr-submit" disabled={buttonBusy || !agree || (hasRenter && !agreeRent)} data-testid="chip-order-pay">
+          <button type="submit" className="cr-submit" disabled={buttonBusy || consentLine !== null}
+            aria-describedby={consentLine ? 'co-consent-line' : undefined} data-testid="chip-order-pay">
             {buttonBusy ? <Loader2 className="h-[17px] w-[17px] cr-spin" /> : <LockIcon />}
             {buttonText
               ? <span>{buttonText}</span>
               : <span>תשלום מאובטח — <b className="cr-num">{formatIlsAfter(total)}</b></span>}
           </button>
-          {(errors.agree || errors.agreeRent) && <p className="cr-err mt-2">{errors.agree ?? errors.agreeRent}</p>}
+          {/* What the button waits for — the boxes above it (28/11/2026). */}
+          {consentLine && <p id="co-consent-line" className="cr-consentline" data-testid="chip-order-consent-missing">{consentLine}</p>}
         </div>
       </section>
       {receiptByEmail && <p className="cr-foot">הקבלה תישלח למייל לאחר התשלום</p>}

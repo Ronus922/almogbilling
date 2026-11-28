@@ -88,7 +88,7 @@ d('"עדכן בכרטיס הדייר" route', () => {
       `insert into public.contacts (apartment_number, owner_name, owner_phone) values ($1, 'בעלים קיים', '0539500009') returning id`, [APT],
     )).rows[0]!.id;
     const o = await db.createChipOrder(
-      { fullName: 'מזמינה חדשה', phoneE164: '+972539500001', email: 'o@example.test', address: 'כתובת 1', role: 'owner', ip: null,
+      { fullName: 'מזמינה חדשה', phoneE164: '+972539500001', email: 'o@example.test', address: 'כתובת 1', role: 'owner', ip: null, termsAccepted: true,
         lines: [{ apartmentNumber: APT, chipsCount: 1, lease: null, leaseEndDate: null }] },
       DEFAULT_CHIP_ORDER_SETTINGS,
     );
@@ -123,7 +123,7 @@ d('"עדכן בכרטיס הדייר" route', () => {
     expect(await recordCardPayment({
       env: 'production', orderNumber: o.order_number, transactionUid: `tx-registry-${tag}`, pageRequestUid: session,
       amount: o.total, approvalNumber: null, last4: null,
-    }, 'payplus_callback')).toEqual({ kind: 'paid', orderId: made.order });
+    }, 'payplus_callback')).toEqual({ kind: 'paid', orderId: made.order, consentMissing: false });
     const r = await issueChipGroups(
       { contact_id: made.contact, groups: [{ resident_role: 'owner', holder_name: 'מזמינה חדשה', holder_phone: '0539500001', chip_type: 'physical', numbers: [`G${tag}1`], order_item_id: itemId }] },
       { id: adminId, name: 'e2e-admin' },

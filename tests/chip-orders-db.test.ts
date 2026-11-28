@@ -120,7 +120,7 @@ d('chip orders on the DB', () => {
   it('prices every chip at the one price of the settings and freezes the snapshot; owner match statuses', async () => {
     const o = await db.createChipOrder(
       {
-        fullName: 'דנה כהן', phoneE164: PHONE, email: 'dana@example.test', address: 'הרצל 1 חיפה', role: 'owner', ip: null,
+        fullName: 'דנה כהן', phoneE164: PHONE, email: 'dana@example.test', address: 'הרצל 1 חיפה', role: 'owner', ip: null, termsAccepted: true,
         lines: [
           { apartmentNumber: apt.owned, chipsCount: 3, lease: null, leaseEndDate: null },
           { apartmentNumber: apt.empty, chipsCount: 2, lease: null, leaseEndDate: null },
@@ -171,7 +171,7 @@ d('chip orders on the DB', () => {
     });
     const sunday = new Date('2026-11-15T08:00:00Z');
     const t1 = `tx-db-${tag}-first`;
-    expect(await recordCardPayment(charge(t1), 'payplus_callback', sunday)).toEqual({ kind: 'paid', orderId: ids.order });
+    expect(await recordCardPayment(charge(t1), 'payplus_callback', sunday)).toEqual({ kind: 'paid', orderId: ids.order, consentMissing: false });
     // The same charge again changes nothing; a second charge is not a second payment.
     expect(await recordCardPayment(charge(t1), 'payplus_lookup')).toEqual({ kind: 'already_paid', orderId: ids.order });
     expect(await recordCardPayment(charge(`tx-db-${tag}-second`), 'payplus_callback')).toEqual({ kind: 'duplicate_charge', orderId: ids.order });

@@ -43,7 +43,9 @@ export async function POST(req: Request) {
   const body = await parseJsonBody(req, chipOrderTestFinishBodySchema);
   if (!body.ok) return body.response;
 
-  // Decision 3.5: the agreement boxes, recorded on the order, before it is "paid".
+  // Decision 3.5: the agreement boxes, recorded on the order, before it is
+  // "paid" — this IS the test order's charge (28/11/2026: they no longer gate
+  // the payment window, only the charge).
   const current = await getCardOrderByToken(body.data.trackingToken);
   if (current && consentMissing(current)) {
     return NextResponse.json({ ok: false, message: CONSENT_REQUIRED, state: 'terms_required' }, { status: 409, headers: H });

@@ -463,7 +463,7 @@ d('chip orders — real card payment in production, the form without a phone cod
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       ok: true, test: true, orderNumber: first.orderNumber, total: 4 * (PRICE + 5), trackingToken: first.trackingToken,
-      cardPayment: true, leaseKeys: [null, null],
+      cardPayment: true, leaseKeys: [null, null], consented: true,
     });
     expect(await rowOf(first.id)).toMatchObject({ status: 'pending_payment', total: 4 * (PRICE + 5), full_name: 'יוסי חדש', orderer_note: 'הערה חדשה', internal_note: null, phone_verified: null });
     expect(await holdersOf(first.id)).toEqual([
@@ -911,6 +911,26 @@ d('chip orders — real card payment in production, the form without a phone cod
     expect(viewAsked(`tx-${RUN}-lk-${real.number}`)).toBe(true);
     expect(await rowOf(real.id)).toMatchObject({ status: 'paid', card_status: 'paid', card_transaction_uid: `tx-${RUN}-lk-${real.number}` });
     expect(await docsOf(real.id)).toBe(1);
+  });
+
+  it('28/11/2026 — a REAL order paid by card while its agreement boxes were not recorded (a page that skipped that save): paid as usual — the invoice queued — its \'paid\' audit row says consent_missing, every admin is alerted ONCE, and a second run changes nothing', async () => {
+    const real = await makeOrder({ isTest: false });
+    await pool.query(`update public.chip_orders set terms_accepted_at = null where id = $1`, [real.id]);
+    const s = await withSession(real, 'production', 20);
+    ipn.set(s, charged(real, s));
+    const r = await reconcilePendingCardOrders();
+    expect(r.paidOrderIds).toContain(real.id);
+    expect(await rowOf(real.id)).toMatchObject({ status: 'paid', card_status: 'paid', card_transaction_uid: `tx-${RUN}-lk-${real.number}` });
+    expect(await docsOf(real.id)).toBe(1);
+    const paidRows = (await pool.query(`select metadata from public.audit_log where entity_type = 'chip_order' and entity_id = $1 and action = 'paid'`, [real.id])).rows;
+    expect(paidRows).toHaveLength(1);
+    expect(paidRows[0].metadata).toMatchObject({ consent_missing: true });
+    const alerts = await alertsOf(real.id);
+    expect(alerts.length).toBeGreaterThan(0);
+    const titles = (await pool.query<{ title: string }>(`select title from public.notifications where id = any($1::uuid[])`, [alerts])).rows.map((n) => n.title);
+    expect([...new Set(titles)]).toEqual([`הזמנה ${real.number} שולמה בלי אישור התנאים`]);
+    await reconcilePendingCardOrders();
+    expect(await alertsOf(real.id)).toHaveLength(alerts.length);
   });
 
   it('3.4 — the callback was lost and the charge was CANCELLED in the PayPlus dashboard: the reconcile does NOT mark the order paid — no Morning document, one anomaly, one alert per admin, and a second run changes nothing', async () => {

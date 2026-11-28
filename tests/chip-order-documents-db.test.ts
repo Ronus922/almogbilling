@@ -186,7 +186,9 @@ const searchesOf = () => sent.filter((s) => s.path === '/documents/search');
 
 interface Made { id: string; number: number; trackingToken: string; total: number }
 async function makeOrder(opts: { isTest: boolean; chips?: number }): Promise<Made> {
+  // A web order as the form saves it before a charge: its agreement box recorded (28/11/2026).
   const o = await orders.createChipOrder({
+    termsAccepted: true,
     fullName: ORDERER, phoneE164: PHONE, email: EMAIL, address: 'הרצל 1, חיפה 3300000', role: 'owner',
     rows: [{ role: 'owner', fullName: ORDERER, apartmentNumber: APT.web, chipsCount: opts.chips ?? 3, phoneE164: PHONE, email: null, lease: null, leaseEndDate: null }],
     addressParts: { street: 'הרצל 1', city: 'חיפה', zip: '3300000' },
@@ -210,7 +212,7 @@ async function payByCard(o: Made, env: 'sandbox' | 'production'): Promise<{ tx: 
   const out = await recordCardPayment({
     env, orderNumber: o.number, transactionUid: tx, pageRequestUid: session, amount: o.total, approvalNumber: '0012345', last4: '9844',
   }, 'payplus_callback');
-  expect(out).toEqual({ kind: 'paid', orderId: o.id });
+  expect(out).toEqual({ kind: 'paid', orderId: o.id, consentMissing: false });
   return { tx, session };
 }
 

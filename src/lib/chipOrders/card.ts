@@ -141,8 +141,9 @@ export function sdkSaysPageExpired(response: unknown): boolean {
 export const CARD_TEXT = {
   /** Under the card boxes before the order is saved (they are not typeable yet). */
   idle: 'שדות הכרטיס ייפתחו מיד כשכל הפרטים שלמעלה יושלמו',
-  /** Saved, but the agreement boxes under the fields are not ticked yet (decision 3.5). */
-  consent: 'שדות הכרטיס ייפתחו אחרי סימון תיבות האישור שמתחת להם',
+  /** The pay press saved the order, and the server did not confirm the
+   *  agreement boxes: nothing is charged (28/11/2026). */
+  consentNotRecorded: 'לא הצלחנו לרשום את האישור שלך. הכרטיס לא חויב — נסו שוב.',
   /** The test link with no PayPlus sandbox configured (CI): the boxes never open. */
   testNoCard: 'מצב בדיקה בלי סליקה: שדות הכרטיס לא נפתחים, ולחיצה על התשלום מסיימת את הזמנת הבדיקה בלי חיוב.',
   /** The pay button opened the fields (they were not open yet) and stopped there. */
@@ -169,6 +170,19 @@ export const CARD_TEXT = {
   nameRequired: 'נדרש שם בעל הכרטיס, כפי שמופיע על הכרטיס',
   idInvalid: 'מספר תעודת זהות לא תקין',
 } as const;
+
+/**
+ * What is missing before the pay button (and the wallet buttons) may charge —
+ * the agreement boxes at the end of the form (28/11/2026, Ronen: the card is
+ * typed before them; only the charge waits). Null = nothing.
+ */
+export function consentMissingLine(agree: boolean, hasRenter: boolean, agreeRent: boolean): string | null {
+  const rentMissing = hasRenter && !agreeRent;
+  if (!agree && rentMissing) return 'כדי לשלם יש לסמן את שתי תיבות האישור.';
+  if (!agree) return hasRenter ? 'כדי לשלם יש לסמן גם את אישור הפרטים.' : 'כדי לשלם יש לסמן את תיבת האישור.';
+  if (rentMissing) return 'כדי לשלם יש לסמן גם את התחייבות השוכר.';
+  return null;
+}
 
 /** Under the card fields after they were opened again because the order's
  *  total changed: the processor's frames start empty. */

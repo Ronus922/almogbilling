@@ -217,7 +217,9 @@ let seq = 0;
 /** A web order paid by card — PayPlus's confirmed charge applied straight to the DB. */
 async function paidOrder(opts: { isTest?: boolean; chips?: number } = {}): Promise<Made> {
   const isTest = opts.isTest ?? false;
+  // As the form saves it before a charge: its agreement box recorded (28/11/2026).
   const o = await orders.createChipOrder({
+    termsAccepted: true,
     fullName: 'דנה בדיקה', phoneE164: PHONE, email: EMAIL, address: 'הרצל 1, חיפה 3300000', role: 'owner',
     rows: [{ role: 'owner', fullName: 'דנה בדיקה', apartmentNumber: APT, chipsCount: opts.chips ?? 2, phoneE164: PHONE, email: null, lease: null, leaseEndDate: null }],
     addressParts: { street: 'הרצל 1', city: 'חיפה', zip: '3300000' },
@@ -232,7 +234,7 @@ async function paidOrder(opts: { isTest?: boolean; chips?: number } = {}): Promi
   sessionTx.set(session, { tx, amount: o.total });
   expect(await recordCardPayment({
     env, orderNumber: o.orderNumber, transactionUid: tx, pageRequestUid: session, amount: o.total, approvalNumber: '0012345', last4: '9844',
-  }, 'payplus_callback')).toEqual({ kind: 'paid', orderId: o.id });
+  }, 'payplus_callback')).toEqual({ kind: 'paid', orderId: o.id, consentMissing: false });
   const itemId = (await pool.query<{ id: string }>(`select id from public.chip_order_items where order_id = $1`, [o.id])).rows[0]!.id;
   return { id: o.id, number: o.orderNumber, total: o.total, tx, itemId };
 }

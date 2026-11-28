@@ -291,30 +291,44 @@ d('chip orders — card payment (PayPlus hosted fields)', () => {
   });
 
   // Decision 3.5 (27/11/2026): the agreement boxes are checked on the server too.
-  it('3.5 — no payment window before the agreement boxes are recorded on the order: without "the details are correct" → 409 terms_required; with a renter row and no renter commitment → 409; both recorded → the window opens', async () => {
+  it('28/11/2026 — the payment window opens BEFORE the agreement boxes (they gate the charge, not the window); a renter row still needs its lease on the order: without it → 409 lease_required, with it → the window opens', async () => {
     const o = await makeOrder({ isTest: true, terms: false });
     createHostedFieldsSession.mockClear();
-    const res = await openSession(o);
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ ok: false, state: 'terms_required' });
-    await pool.query(`update public.chip_orders set terms_accepted_at = now() where id = $1`, [o.id]);
+    // No box recorded: the window opens all the same.
+    expect((await openSession(o)).status).toBe(200);
+    expect(createHostedFieldsSession).toHaveBeenCalledTimes(1);
+    // A renter row, no renter commitment and no lease: the lease is what stops it.
     await pool.query(`update public.chip_order_holders set role = 'tenant' where order_id = $1`, [o.id]);
-    const renter = await openSession(o);
-    expect(renter.status).toBe(409);
-    expect(await renter.json()).toMatchObject({ state: 'terms_required' });
-    expect(createHostedFieldsSession).not.toHaveBeenCalled();
-    await pool.query(`update public.chip_orders set renter_terms_accepted_at = now() where id = $1`, [o.id]);
-    // 2.2 (27/11/2026): and the renter's lease on the order.
     const noLease = await openSession(o);
     expect(noLease.status).toBe(409);
-    expect(await noLease.json()).toMatchObject({ state: 'lease_required' });
-    expect(createHostedFieldsSession).not.toHaveBeenCalled();
+    expect(await noLease.json()).toMatchObject({ ok: false, state: 'lease_required' });
+    expect(createHostedFieldsSession).toHaveBeenCalledTimes(1);
     await pool.query(
       `update public.chip_order_holders set lease_file_key = $2, lease_file_name = 'lease.pdf', lease_file_mime = 'application/pdf', lease_file_size = 1000 where order_id = $1`,
       [o.id, `${crypto.randomUUID()}.pdf`],
     );
     expect((await openSession(o)).status).toBe(200);
-    expect(createHostedFieldsSession).toHaveBeenCalledTimes(1);
+    expect(createHostedFieldsSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('28/11/2026 — a card payment that arrives while the agreement boxes are not recorded is paid as usual (never lost), its \'paid\' audit row says consent_missing, and the Orders tab tags it; with them recorded, no flag', async () => {
+    const without = await makeOrder({ isTest: true, terms: false });
+    const withTerms = await makeOrder({ isTest: true });
+    for (const o of [without, withTerms]) {
+      expect((await callback(notice(o, await sessionOf(o)))).status).toBe(200);
+      expect((await rowOf(o.id)).status).toBe('paid');
+    }
+    await runAfter();
+    const meta = async (id: string) =>
+      (await pool.query(`select metadata from public.audit_log where entity_type = 'chip_order' and entity_id = $1 and action = 'paid'`, [id])).rows[0].metadata as Record<string, unknown>;
+    expect(await meta(without.id)).toMatchObject({ consent_missing: true });
+    expect(await meta(withTerms.id)).not.toHaveProperty('consent_missing');
+    const rows = await orders.listOpenChipOrderRows();
+    const flagOf = (id: string) => rows.find((r) => r.order_id === id)?.consent_missing;
+    expect(flagOf(without.id)).toBe(true);
+    expect(flagOf(withTerms.id)).toBe(false);
+    // The sandbox is a test: nobody is alerted (production only).
+    expect(await auditCount(without.id, 'card_payment_anomaly')).toBe(0);
   });
 
   it('refuses when the price of the settings no longer gives the total the order was saved with', async () => {
@@ -781,11 +795,12 @@ d('chip orders — card payment (PayPlus hosted fields)', () => {
   });
 
   it('the submit answer says whether the payment step is the card (the sandbox values, for a test order)', async () => {
-    const submit = async () => {
+    const submit = async (boxes: { acceptTerms?: boolean; acceptRenterTerms?: boolean } = {}) => {
       const fd = new FormData();
       fd.append('order', JSON.stringify({
         phone: '0539400077', email: 'card-test@example.test',
         addressStreet: 'הרצל 1', addressCity: 'חיפה', addressZip: '3300000',
+        ...boxes,
         rows: [{ role: 'owner', fullName: 'דנה בדיקה', apartment: APT, chipsCount: 1, phone: '0539400077', email: '', leaseEndDate: null }],
       }));
       const encoded = new Response(fd);
@@ -796,12 +811,18 @@ d('chip orders — card payment (PayPlus hosted fields)', () => {
         body,
       }));
       expect(res.status).toBe(201);
-      const data = (await res.json()) as { cardPayment?: boolean; trackingToken: string; orderNumber: number };
+      const data = (await res.json()) as { cardPayment?: boolean; consented?: boolean; trackingToken: string; orderNumber: number };
       const id = (await pool.query<{ id: string }>(`select id from public.chip_orders where order_number = $1`, [data.orderNumber])).rows[0]!.id;
       made.orders.push(id);
       return data;
     };
-    expect((await submit()).cardPayment).toBe(true);
+    const first = await submit();
+    expect(first.cardPayment).toBe(true);
+    // 28/11/2026: the answer says whether the agreement boxes stand on the
+    // order after the save — the page charges only after it said true.
+    expect(first.consented).toBe(false);
+    expect((await submit({ acceptTerms: true })).consented).toBe(true);
+    expect((await submit({ acceptTerms: false, acceptRenterTerms: true })).consented).toBe(false);
     // The production values do not give a test order a card step.
     sandboxConfig = null;
     productionConfig = PRODUCTION;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardFailureMessage, cardHolderPhone, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
+import { cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
 
 // Card payment of /chip-order — the pure part the form uses: the holder's ID
 // check, the phone 3-D Secure needs, what the customer reads when a charge is
@@ -143,5 +143,19 @@ describe('hostedFieldsCss — the style handed to the card-field frames', () => 
     }
     expect(hostedFieldsCss('https://example.test', true, false)).not.toContain('@font-face');
     expect(hostedFieldsCss('https://example.test', true, false)).toBe(hostedFieldsCss('http://localhost:3102', true));
+  });
+});
+
+describe('consentMissingLine — what the pay button waits for (28/11/2026)', () => {
+  it('names the missing box: the one box of an owner, both or either of a renter', () => {
+    expect(consentMissingLine(false, false, false)).toBe('כדי לשלם יש לסמן את תיבת האישור.');
+    expect(consentMissingLine(false, true, false)).toBe('כדי לשלם יש לסמן את שתי תיבות האישור.');
+    expect(consentMissingLine(true, true, false)).toBe('כדי לשלם יש לסמן גם את התחייבות השוכר.');
+    expect(consentMissingLine(false, true, true)).toBe('כדי לשלם יש לסמן גם את אישור הפרטים.');
+  });
+
+  it('nothing once every box the order needs is ticked — the renter box counts only with a renter row', () => {
+    expect(consentMissingLine(true, false, false)).toBeNull();
+    expect(consentMissingLine(true, true, true)).toBeNull();
   });
 });

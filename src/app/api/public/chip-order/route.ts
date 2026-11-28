@@ -36,18 +36,21 @@ export const dynamic = 'force-dynamic';
 // it. Without `trackingToken` this CREATES the order; with it, it REPLACES the
 // content of the order that token names — only while that order still waits
 // for payment, nothing was charged on it, and it is of the request's kind
-// (test / real). The agreement boxes gate the payment in the page, not this save.
+// (test / real). The agreement boxes gate the CHARGE in the page, not this save:
+// a save records them exactly as sent (ticked → terms_accepted_at, unticked →
+// cleared), and its answer says whether they now stand (`consented`) — the
+// page charges only after a save answered true (28/11/2026, Ronen).
 //
 // THE LEASE FILES COME WITH THE ORDER, NEVER ALONE (2.2, Ronen 27/11/2026).
 // There is no upload endpoint: a lease reaches the server only inside this
 // save, and is stored only as part of the order. The page keeps a chosen file
-// in the browser while the details are filled, and sends it with the save
-// that records the agreement boxes — the one the card fields open with. So a
-// save that does NOT record them (an automatic save of the details) may leave
-// a renter row without its lease; a save that does must hold every lease (a
-// new file, or the key of the one the server holds). A payment window — and a
-// test order's finish — is refused while any renter row of the order lacks
-// its lease (leaseMissing, payplus/session and test-finish). Every file is
+// in the browser while the details are filled, and sends it with the first
+// save of the complete details — the one the payment window opens with
+// (28/11/2026: no longer waiting for the agreement boxes). A save that records
+// the boxes must hold every lease (a new file, or the key of the one the
+// server holds). A payment window — and a test order's finish — is refused
+// while any renter row of the order lacks its lease (leaseMissing,
+// payplus/session and test-finish). Every file is
 // checked again here (type by its bytes, size, all together), the ceilings
 // below stay, and an order never paid is deleted with its files after 48
 // hours (deleteChipOrderWithLeases, the hourly purge).
@@ -303,6 +306,9 @@ export async function POST(req: Request) {
       // The payment step is the card (the order's environment is configured).
       cardPayment: cardConfigFor(test) !== null,
       leaseKeys,
+      // The agreement boxes stand on the order now (what this save recorded):
+      // the page charges only after an answer that says so.
+      consented: continuing,
     },
     { status: updating ? 200 : 201, headers: H },
   );

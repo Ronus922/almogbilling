@@ -120,6 +120,14 @@ describe('the tags of a row', () => {
     // A row that came without `source` (a tab left open across a rollback) is a web order.
     expect(chipOrderRowTags({ is_test: false, phone_verified: true, has_failed_notification: false })).toEqual([]);
   });
+
+  it('28/11/2026 — a web order paid while its agreement boxes were not recorded is tagged "שולם בלי אישור התנאים", right after a PayPlus reversal', () => {
+    expect(chipOrderRowTags(row({ consent_missing: true }))).toEqual(['consent_missing']);
+    expect(CHIP_ORDER_TAG_LABEL.consent_missing).toBe('שולם בלי אישור התנאים');
+    expect(chipOrderRowTags(row({ consent_missing: false }))).toEqual([]);
+    expect(chipOrderRowTags(row({ consent_missing: true, payplus_reversal_kind: 'refunded', is_test: true })))
+      .toEqual(['payplus_reversed', 'consent_missing', 'test']);
+  });
 });
 
 describe('the action column of a row', () => {
