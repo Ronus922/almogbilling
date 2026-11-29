@@ -436,6 +436,22 @@
   .ci-extsave:disabled { opacity: .5; cursor: default; }
   /* The registry's name of the role, when the holder's differs — quiet, no colour (28/11/2026). */
   .ci-regname { font: 600 12px "Heebo", sans-serif; color: var(--ci-soft); overflow-wrap: anywhere; }
+  /* Several people of the register hold the block's role: the choice of a name
+     (29/11/2026). The look of the role buttons, each as wide as its name and
+     wrapping to more rows; a long name breaks inside its button. 40px tall with
+     the same 44px hit area (`::after`). */
+  .ci-personfld { margin-top: 12px; }
+  .ci-personseg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ci-personseg button {
+    position: relative; min-height: 40px; min-width: 44px; max-width: 100%; padding: 6px 14px;
+    border: 1px solid var(--ci-border-strong); border-radius: 10px; background: #fff;
+    font: 700 13px "Heebo", sans-serif; color: var(--ci-muted); cursor: pointer; text-align: start;
+    overflow-wrap: anywhere; transition: all .14s;
+  }
+  .ci-personseg button::after { content: ""; position: absolute; inset: -2px 0; }
+  .ci-personseg button:hover:not(:disabled) { border-color: var(--ci-brand); }
+  .ci-personseg button.ci-on { background: var(--ci-brand); border-color: var(--ci-brand); color: #fff; box-shadow: 0 2px 8px rgba(61, 90, 254, .3); }
+  .ci-personseg button:disabled:not(.ci-on) { opacity: .45; cursor: not-allowed; }
 
   /* The amount of the save — the public page's breakdown and total bar. */
   .ci-brk { border: 1px solid var(--ci-border); border-radius: 12px; background: #fff; overflow: hidden; }

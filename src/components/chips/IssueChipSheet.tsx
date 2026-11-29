@@ -36,6 +36,17 @@
 //     save puts the chips on the paid order; its sandbox test mode ends at the
 //     payment and never issues chips.
 //
+//     29/11/2026 (Ronen): the window fills in what the residents register
+//     already knows. Choosing "בעלים" / "שוכר" fills the holder's name, mobile
+//     phone and email from the register (GET /api/chips/registry-people) — a
+//     renter's lease end date too, when a paid order of the apartment holds
+//     one — and "פרטי המזמין" follows the same person, with the register's
+//     address for the owner. Several people of one role: a small choice of
+//     names. Everything stays editable and applies to this issuance only, and
+//     NOTHING THE STAFF TYPED IS EVER REPLACED OR CLEARED: a role switch (or
+//     another name) replaces only the fields the window itself filled; "אורח"
+//     clears those and fills nothing. The rule: lib/chips/registryPrefill.ts.
+//
 // Two actions are IMMEDIATE in both modes, never part of the save: the active
 // / disabled switch of a saved chip (switching off asks once) and the chip
 // number fix (click the number, edit inline, Enter / blur). A pending number's
@@ -71,8 +82,12 @@ import type {
   ContactResidentCard, ContactResidents, IssueChipGroup,
 } from '@/lib/types/chips';
 import {
+  applyRegistryPrefill, chosenPerson, isRegistryRole, ordererAddressFor, personOfCard, registryPeopleOf, registryPersonShown,
+  type PrefillField, type PrefillMarks, type PrefillValues, type RegistryPerson, type RegistryPrefill,
+} from '@/lib/chips/registryPrefill';
+import {
   AmberNote, BuildingIco, ChipAllocation, DiscardDialog, HolderBlock, IssueSheetFrame, IssueSheetFooter,
-  PlusIco, ROLE_SHORT, RoleSegment, Section, UsersIco, WalletIco, useChipQuickActions, type PendingChip,
+  PersonSegment, PlusIco, ROLE_SHORT, RoleSegment, Section, UsersIco, WalletIco, useChipQuickActions, type PendingChip,
 } from './issue-sheet/parts';
 import { OrderIssueSheet } from './issue-sheet/OrderIssueSheet';
 import { LeaseExtend, LeaseField, OrdererForm, ReceptionPayment, ReceptionRecords, UserIco } from './issue-sheet/reception';
@@ -123,6 +138,13 @@ interface HolderBlockState {
    *  the baseline every save diffs against. null for a brand-new block. */
   orig: HolderSnapshot | null;
   dupHint: string | null;
+  /** 29/11/2026 — what the WINDOW itself last put in the name / phone / email /
+   *  lease end (from the register, or from the block's chips). A field whose
+   *  text is not its mark was typed by the staff, and is never replaced. */
+  auto: PrefillMarks;
+  /** The person of the register the block was filled from (the choice among
+   *  several people of one role shows it); null = none. */
+  personId: string | null;
 }
 
 function emptyBlock(key: number): HolderBlockState {
@@ -130,7 +152,37 @@ function emptyBlock(key: number): HolderBlockState {
     key, role: null, holderName: '', holderPhone: '', phoneTouched: false, nameTouched: false, emailTouched: false,
     email: '', lease: null, leaseEnd: '', leaseBusy: false, leaseError: null,
     numInput: '', numType: 'physical', pending: [], saved: [], orig: null, dupHint: null,
+    auto: {}, personId: null,
   };
+}
+
+/** The four fields of a block that the register can fill. */
+const prefillValues = (b: HolderBlockState): PrefillValues => ({
+  holderName: b.holderName, holderPhone: b.holderPhone, email: b.email, leaseEnd: b.leaseEnd,
+});
+
+/** A block that edits SAVED chips: a role switch reaches the name and the
+ *  phone only, as it always did — the chips' email and lease stay theirs. */
+const SAVED_BLOCK_FIELDS: readonly PrefillField[] = ['holderName', 'holderPhone'];
+
+/** "פרטי המזמין" follows the first chip holder (and, for the owner, the
+ *  register's address) field by field, until the manager types in a field. */
+const ORDERER_FOLLOWS = { name: false, phone: false, email: false, street: false, city: false, zip: false };
+
+/**
+ * The register's people arrived AFTER a role was chosen (the residents cards
+ * had filled the name and the phone): what the register adds — the email, a
+ * renter's lease end — lands in the fields that are still EMPTY. Only a block
+ * with no saved chips, that still shows the register's person; nothing shown
+ * is replaced.
+ */
+function fillLate(b: HolderBlockState, registry: RegistryPrefill): HolderBlockState {
+  if (b.orig !== null || b.saved.length > 0 || !isRegistryRole(b.role)) return b;
+  const person = registryPersonShown(b.holderName, b.personId, registryPeopleOf(registry, b.role));
+  if (!person) return b;
+  const next = applyRegistryPrefill(prefillValues(b), b.auto, person, { onlyEmpty: true });
+  if (next.changed.length === 0 && b.personId === person.id) return b;
+  return { ...b, ...next.values, auto: next.marks, personId: person.id };
 }
 
 /** The block's email as it is stored (trimmed, lower case), or null. */
@@ -232,6 +284,13 @@ function RegistryIssueSheet({
   const [contactLabel, setContactLabel] = useState('');
   const [residents, setResidents] = useState<ContactResidents | null>(null);
   const [residentsLoading, setResidentsLoading] = useState(false);
+  // The register's people of the chosen apartment (29/11/2026) — what a holder
+  // block is filled from. Loaded beside the residents cards; without it the
+  // window works as before (the cards fill the name and the phone).
+  const [registryLoaded, setRegistryLoaded] = useState<RegistryPrefill | null>(null);
+  // The same, for the code that rebuilds the blocks when the chips load (it
+  // may run before or after the register's people arrive).
+  const registryRef = useRef<RegistryPrefill | null>(null);
 
   // Holder blocks
   const blockSeq = useRef(1);
@@ -241,7 +300,7 @@ function RegistryIssueSheet({
   // Who ordered (25/11/2026). Name and phone follow the first chip holder of
   // this save until the manager types in them.
   const [orderer, setOrderer] = useState<OrdererFields>(EMPTY_ORDERER_FIELDS);
-  const [ordererOwn, setOrdererOwn] = useState({ name: false, phone: false, email: false });
+  const [ordererOwn, setOrdererOwn] = useState(ORDERER_FOLLOWS);
   // How the NEW chips of this save are paid — nothing is chosen by default.
   // "מזומן" / "העברה בנקאית" confirm a SUM: the one on the screen when it was chosen.
   const [method, setMethod] = useState<ReceptionPaymentMethod | null>(null);
@@ -307,11 +366,13 @@ function RegistryIssueSheet({
     setContactId(init?.contactId ?? null);
     setContactLabel(init?.apartmentNumber ?? '');
     setResidents(null);
+    setRegistryLoaded(null);
+    registryRef.current = null;
     blockSeq.current = 1;
     setBlocks([emptyBlock(0)]);
     setChipsVersion(0);
     setOrderer(EMPTY_ORDERER_FIELDS);
-    setOrdererOwn({ name: false, phone: false, email: false });
+    setOrdererOwn(ORDERER_FOLLOWS);
     setMethod(null);
     setConfirmedAmount(null);
     setCard(null);
@@ -411,6 +472,9 @@ function RegistryIssueSheet({
                 holderName: name,
                 holderPhone: phone,
                 ...details,
+                // The window put these here, not the staff: a role switch may
+                // replace them, as it always did — until they are edited.
+                auto: { holderName: name, holderPhone: phone },
                 saved,
                 orig: {
                   name: name || null, phone: phone || null, role: first.resident_role,
@@ -436,11 +500,16 @@ function RegistryIssueSheet({
                     role,
                     holderName: init.holderName ?? '',
                     holderPhone: init.holderPhone ?? '',
+                    auto: { holderName: init.holderName ?? '', holderPhone: init.holderPhone ?? '' },
                   });
                 }
               }
             }
-            return result;
+            // 5. A block without chips that shows a person of the register and
+            //    was built before the register's people arrived (or just now,
+            //    above): its empty fields get what the register knows.
+            const known = registryRef.current;
+            return known && known.contact_id === contactId ? result.map((b) => fillLate(b, known)) : result;
           });
         }
       } catch {
@@ -453,6 +522,32 @@ function RegistryIssueSheet({
       cancelled = true;
     };
   }, [open, contactId, chipsVersion]);
+
+  // The register's people of the apartment — once per apartment (a reload of
+  // the chips does not ask again). If it cannot be loaded the window works as
+  // it did: the residents cards fill the name and the phone.
+  useEffect(() => {
+    if (!open || !contactId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/chips/registry-people?contact_id=${contactId}`, { credentials: 'include' });
+        if (!res.ok) return;
+        const data = (await res.json()) as RegistryPrefill;
+        if (cancelled || data.contact_id !== contactId || !Array.isArray(data.people)) return;
+        registryRef.current = data;
+        setRegistryLoaded(data);
+        // A role chosen before the answer came: the email and a renter's lease
+        // end land in the fields that are still empty (see fillLate).
+        setBlocks((prev) => prev.map((b) => fillLate(b, data)));
+      } catch {
+        // As above — the cards remain.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, contactId]);
 
   // Debounced registry search (250ms, min 1 char).
   useEffect(() => {
@@ -509,11 +604,19 @@ function RegistryIssueSheet({
   // 28/11/2026, Ronen: an email entered in the order shows here — the chips of
   // an order carry their holder's email since then).
   const firstHolder = blocks.find((b) => effectivePending(b).length > 0) ?? blocks[0];
+  // The register of THIS apartment only (an answer for the apartment that was
+  // chosen before is never read).
+  const registry = registryLoaded && registryLoaded.contact_id === contactId ? registryLoaded : null;
+  // 29/11/2026: the address too starts from the register — the apartment row's
+  // one address, which is its owner's — when the first holder is that owner.
+  const registryAddress = ordererAddressFor(firstHolder, registry);
   const ordererShown: OrdererFields = {
-    ...orderer,
     name: ordererOwn.name ? orderer.name : firstHolder?.holderName ?? '',
     phone: ordererOwn.phone ? orderer.phone : firstHolder?.holderPhone ?? '',
     email: ordererOwn.email ? orderer.email : firstHolder?.email ?? '',
+    street: ordererOwn.street ? orderer.street : registryAddress?.street ?? '',
+    city: ordererOwn.city ? orderer.city : registryAddress?.city ?? '',
+    zip: ordererOwn.zip ? orderer.zip : registryAddress?.zip ?? '',
   };
   const ordererBad = ordererProblems(ordererShown, (p) => {
     const v = validatePhone(p);
@@ -682,7 +785,9 @@ function RegistryIssueSheet({
     setDirty(true);
     setServerError(null);
     setOrderer((o) => ({ ...o, [field]: value }));
-    if (field === 'name' || field === 'phone' || field === 'email') setOrdererOwn((own) => ({ ...own, [field]: true }));
+    // A field the manager typed in is his from now on — it no longer follows
+    // the first chip holder, nor the register's address.
+    setOrdererOwn((own) => ({ ...own, [field]: true }));
   }
 
   /** The reception saves this block's chips came from (shown again, read only). */
@@ -699,14 +804,55 @@ function RegistryIssueSheet({
     });
   }
 
+  /** The register's people of a role: what GET /api/chips/registry-people
+   *  answered, else (still loading, or it failed) the one person of the
+   *  residents card — a name and a phone, as before. */
+  function peopleOf(card: ContactResidentCard): RegistryPerson[] {
+    const known = registryPeopleOf(registry, card.role);
+    return known.length > 0 ? known : card.name ? [personOfCard(card)] : [];
+  }
+
+  /** A person (or, for "אורח", nobody) was chosen for the block (29/11/2026;
+   *  until then a role switch replaced the name and the phone whatever they
+   *  held).
+   *  · By a ROLE button (`byRole`): the block is refilled from the register
+   *    only while the staff typed nothing in it — Ronen's rule. Once anything
+   *    was typed, the role changes and every field stays as it is.
+   *  · By a NAME among several people of the role: the fields the staff did
+   *    not type take that person's values, the typed ones stay.
+   *  A block that edits saved chips: the name and the phone only, as always —
+   *  the chips' email and lease stay theirs. */
+  function fillBlock(block: HolderBlockState, role: ChipResidentRole, person: RegistryPerson | null, byRole: boolean) {
+    const next = applyRegistryPrefill(prefillValues(block), block.auto, person, {
+      fields: block.orig !== null || block.saved.length > 0 ? SAVED_BLOCK_FIELDS : undefined,
+      untouchedBlockOnly: byRole,
+    });
+    patchBlock(block.key, {
+      role,
+      ...next.values,
+      auto: next.marks,
+      // A block that kept its typed details stands for nobody of the register.
+      personId: next.kept ? null : person?.id ?? null,
+      // A phone that was replaced is a phone nobody left yet.
+      phoneTouched: block.phoneTouched && !next.changed.includes('holderPhone'),
+    });
+  }
+
   function selectRole(block: HolderBlockState, value: string, cards: ContactResidentCard[]) {
     if (value === 'other') {
-      patchBlock(block.key, { role: 'other', holderName: '', holderPhone: '', phoneTouched: false });
+      fillBlock(block, 'other', null, true);
       return;
     }
     const card = cards.find((c) => c.role === value);
     if (!card) return;
-    patchBlock(block.key, { role: card.role, holderName: card.name ?? '', holderPhone: card.phone ?? '', phoneTouched: false });
+    // Several people of the role: the first is filled, and the choice of
+    // names under the role buttons moves to another.
+    fillBlock(block, card.role, chosenPerson(peopleOf(card), null), true);
+  }
+
+  /** Another name of the same role (the register has several people for it). */
+  function selectPerson(block: HolderBlockState, person: RegistryPerson) {
+    fillBlock(block, person.role, person, false);
   }
 
   /** All numbers already present in the window (pending + saved, all blocks). */
@@ -792,9 +938,12 @@ function RegistryIssueSheet({
     setQuery('');
     setResults([]);
     setCreateError(null);
-    // Another apartment is another save: who orders and how it is paid start over.
+    // Another apartment is another register…
+    setRegistryLoaded(null);
+    registryRef.current = null;
+    // …and another save: who orders and how it is paid start over.
     setOrderer(EMPTY_ORDERER_FIELDS);
-    setOrdererOwn({ name: false, phone: false, email: false });
+    setOrdererOwn(ORDERER_FOLLOWS);
     setMethod(null);
     setConfirmedAmount(null);
     setCard(null);
@@ -1085,6 +1234,10 @@ function RegistryIssueSheet({
                 const registryCard = block.role && !isSnapshotRole(block.role) ? residentCards.find((c) => c.role === block.role) : undefined;
                 const registryName = registryCard?.name?.trim() || null;
                 const showRegistry = registryName !== null && block.holderName.trim() !== '' && registryName.replace(/\s+/g, ' ') !== block.holderName.trim().replace(/\s+/g, ' ');
+                // Several people of the register hold this role: a choice of names
+                // (29/11/2026) — for a block that has no saved chips yet.
+                const rolePeople = registryCard && !hasSaved && block.orig === null ? peopleOf(registryCard) : [];
+                const shownPerson = rolePeople.length > 1 ? registryPersonShown(block.holderName, block.personId, rolePeople) : null;
                 return (
                   <HolderBlock
                     key={block.key}
@@ -1120,6 +1273,18 @@ function RegistryIssueSheet({
                           </span>
                         )}
                       </div>
+                    )}
+                    {rolePeople.length > 1 && (
+                      <PersonSegment
+                        label={`במרשם ${rolePeople.length} ${block.role === 'owner' ? 'בעלים' : 'שוכרים'} — על שם מי הצ׳יפ?`}
+                        people={rolePeople.map((p) => ({ id: p.id, name: p.name ?? '' }))}
+                        value={shownPerson?.id ?? null}
+                        onChange={(id) => {
+                          const person = rolePeople.find((p) => p.id === id);
+                          if (person) selectPerson(block, person);
+                        }}
+                        disabled={submitting}
+                      />
                     )}
                     <div className="ci-ordrow ci-inblock">
                       <div className="ci-fld">
