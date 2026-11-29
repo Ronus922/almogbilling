@@ -99,7 +99,9 @@ test.describe.serial('/chip-order: every field says what is missing', () => {
     await name.press('Tab');
     await expectFieldError(page, 'co-name-0', 'אנא הזן שם מלא (שם פרטי ושם משפחה)');
     // Focus moved on: the border is the error's, not the focus ring's.
-    expect(await name.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(PINK);
+    // (The border colour has a transition: read it until it has arrived — a
+    // single read caught it part of the way, rgb(245, 121, 122), 29/11/2026.)
+    await expect.poll(() => name.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(PINK);
     // The message is the field's own: directly under it, inside its block.
     await expect(page.locator('.cr-fld').filter({ has: name }).locator('#co-name-0-err')).toBeVisible();
     // Fields the resident has not reached say nothing.
