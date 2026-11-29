@@ -32,17 +32,43 @@ import { chipLeaseState, leaseDateLabel, leaseStateText, type ChipLeaseState } f
 // card is narrower than the table needs (760px — a phone, a narrow window
 // with the menu panel open) each chip is a simple card with the same facts in
 // the same order. Both follow the card's width (a container query).
+//
+// EVERY VALUE UNDER ITS OWN HEADER (29/11/2026, Ronen — order 1042: the chip
+// numbers 100 / 200 stood beside "כרטיס", and "חסר תאריך" beside the order
+// number). The header row and every chip row are grids of the SAME tracks,
+// with the same side padding, so the cells were always under their headers —
+// but what they held was not: `.chip-num` (the numbers' font) also sets
+// direction: ltr, and it was put on the CELL itself, a block box as wide as
+// its column, so a number, a date and the lease words were pushed to the far
+// (left) edge of their column, next to the column after it. Now every cell is
+// a right-to-left box that starts at the header's own edge, and `.chip-num`
+// is only ever an INLINE run inside it (a number reads left to right, and
+// begins where the header's text begins). Hebrew words never take the
+// numbers' font. e2e/chip-table-columns.spec.ts measures, for every column,
+// the start edge of the header's text against the start edge of what each
+// row holds under it.
 
-/** The tracks, in the order of the columns. Two have a floor of their own: the
- *  status tag (a single word in a pill) and the issue date (no break in it). */
+/** The tracks, in the order of the columns. Three have a floor of their own:
+ *  the status tag (a single word in a pill), the issue date and the lease end
+ *  date (no break in a date — "10.12.2026" is 78px in the numbers' font; until
+ *  29/11/2026 its last digit dropped to a second line at 1280px). */
 const COLS =
-  'grid-cols-[minmax(0,0.6fr)_minmax(0,1.5fr)_minmax(0,0.65fr)_minmax(0,0.9fr)_minmax(0,0.75fr)_minmax(0,0.6fr)_minmax(70px,0.8fr)_minmax(62px,0.75fr)_minmax(0,0.95fr)_minmax(0,0.55fr)_minmax(0,0.9fr)_minmax(0,1.6fr)]';
+  'grid-cols-[minmax(0,0.6fr)_minmax(0,1.5fr)_minmax(0,0.65fr)_minmax(0,0.9fr)_minmax(0,0.75fr)_minmax(0,0.6fr)_minmax(70px,0.8fr)_minmax(62px,0.75fr)_minmax(84px,0.95fr)_minmax(0,0.55fr)_minmax(0,0.9fr)_minmax(0,1.6fr)]';
 
 export type ChipSortKey = 'apartment' | 'holder' | 'issued' | 'lease';
 export interface ChipSort { key: ChipSortKey; dir: 'asc' | 'desc' }
 
 const HEAD = 'text-[12px] font-bold leading-[1.3] text-[var(--chip-ink-soft)] text-start';
-const CELL = 'min-w-0 text-[13px] font-medium leading-[1.35] text-[var(--chip-ink)] [overflow-wrap:anywhere]';
+const CELL = 'min-w-0 text-start text-[13px] font-medium leading-[1.35] text-[var(--chip-ink)] [overflow-wrap:anywhere]';
+
+/** The columns, in order — the key each header and each cell carries
+ *  (data-col), so a value can be matched to its header. */
+type ColKey = 'apartment' | 'holder' | 'role' | 'number' | 'type' | 'count' | 'status' | 'issued' | 'lease' | 'order' | 'issuer' | 'notes';
+
+/** A number or a date: an inline left-to-right run in the numbers' font. */
+function Num({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
+  return <span className={cn('chip-num', className)} data-testid={testId}>{children}</span>;
+}
 
 const DATE = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: '2-digit' });
 function issuedLabel(value: string): string {
@@ -71,24 +97,33 @@ export function ChipStatusTag({ status }: { status: ChipWithHolder['status'] }) 
 }
 
 /** "סיום שכירות": the date, or what needs doing — coloured TEXT (amber / red),
- *  never a tag. The date stays under the words. */
+ *  never a tag. The date stays under the words. The words are in the row's own
+ *  font, size and weight (29/11/2026, Ronen: "חסר תאריך" as the rest of the
+ *  row, only the colour differs) — they are Hebrew, so they never take the
+ *  numbers' font; a date does. Both lines start at the cell's start edge. */
 export function ChipLeaseCell({ state }: { state: ChipLeaseState }) {
   if (state.kind === 'none') return <Dash />;
   const text = leaseStateText(state);
   const date = state.kind === 'soon' || state.kind === 'ended' ? leaseDateLabel(state.date) : null;
   return (
-    <span className="flex min-w-0 flex-col" data-testid="chips-row-lease" data-lease={state.kind}>
-      <span
-        className={cn(
-          'chip-num',
-          state.kind === 'plain' && 'text-[var(--chip-ink)]',
-          (state.kind === 'soon' || state.kind === 'missing') && 'font-bold text-amber-700',
-          state.kind === 'ended' && 'font-bold text-red-700',
-        )}
-      >
-        {text}
-      </span>
-      {date && <span className="chip-num text-[11.5px] text-[var(--chip-ink-soft)]">{date}</span>}
+    <span className="flex min-w-0 flex-col items-start" data-testid="chips-row-lease" data-lease={state.kind}>
+      {/* Each line is a right-to-left box of its own; the date is an inline
+          run inside it — a flex item that IS the date would be a left-to-right
+          block again, and a wrapped date would start at the far edge. */}
+      {state.kind === 'plain' ? (
+        <span><Num className="whitespace-nowrap">{text}</Num></span>
+      ) : (
+        <span
+          data-testid="chips-row-lease-text"
+          className={cn(
+            (state.kind === 'soon' || state.kind === 'missing') && 'text-amber-700',
+            state.kind === 'ended' && 'text-red-700',
+          )}
+        >
+          {text}
+        </span>
+      )}
+      {date && <span className="text-[11.5px] text-[var(--chip-ink-soft)]"><Num className="whitespace-nowrap">{date}</Num></span>}
     </span>
   );
 }
@@ -98,7 +133,7 @@ export function ChipLeaseCell({ state }: { state: ChipLeaseState }) {
 function OrderCell({ order, onOpen }: { order: ChipOrderRef | null | undefined; onOpen?: (order: ChipOrderRef) => void }) {
   if (!order) return <Dash />;
   if (!onOpen) {
-    return <span className="chip-num" data-testid="chips-row-order-number">{order.order_number}</span>;
+    return <Num testId="chips-row-order-number">{order.order_number}</Num>;
   }
   return (
     <button
@@ -138,12 +173,12 @@ function HolderCell({ chip, onHolderClick, nameClass }: { chip: ChipWithHolder; 
 }
 
 function SortHead({
-  label, sortKey, sort, onSort,
-}: { label: string; sortKey: ChipSortKey; sort: ChipSort | null; onSort: (key: ChipSortKey) => void }) {
+  label, sortKey, col, sort, onSort,
+}: { label: string; sortKey: ChipSortKey; col: ColKey; sort: ChipSort | null; onSort: (key: ChipSortKey) => void }) {
   const on = sort?.key === sortKey;
   const Icon = !on ? ArrowUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown;
   return (
-    <span role="columnheader" aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="min-w-0">
+    <span role="columnheader" data-col={col} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="min-w-0 text-start">
       <button
         type="button"
         onClick={() => onSort(sortKey)}
@@ -157,8 +192,8 @@ function SortHead({
   );
 }
 
-function Head({ children }: { children: string }) {
-  return <span role="columnheader" className={cn(HEAD, 'min-w-0')}>{children}</span>;
+function Head({ col, children }: { col: ColKey; children: string }) {
+  return <span role="columnheader" data-col={col} className={cn(HEAD, 'min-w-0')}>{children}</span>;
 }
 
 /** One chip as a card (a narrow card / a phone): the same facts, in the same
@@ -173,14 +208,14 @@ function ChipCard({
   onOrderOpen?: (order: ChipOrderRef) => void;
 }) {
   const facts: { label: string; value: ReactNode }[] = [
-    { label: 'דירה', value: <span className="chip-num">{chip.apartment_number}</span> },
+    { label: 'דירה', value: <Num>{chip.apartment_number}</Num> },
     { label: 'מחזיק הצ׳יפ', value: <HolderCell chip={chip} onHolderClick={onHolderClick} nameClass="text-[14px]" /> },
     { label: 'סוג מחזיק', value: RESIDENT_ROLE_SHORT[chip.resident_role] ?? chip.resident_role },
-    { label: 'מספר צ׳יפ', value: <span className="chip-num">{chip.chip_number}</span> },
+    { label: 'מספר צ׳יפ', value: <Num>{chip.chip_number}</Num> },
     { label: 'סוג צ׳יפ', value: CHIP_TYPE_LABEL[chip.chip_type] },
-    { label: 'צ׳יפים למחזיק', value: <span className="chip-num">{chip.holder_chip_count}</span> },
+    { label: 'צ׳יפים למחזיק', value: <Num>{chip.holder_chip_count}</Num> },
     { label: 'סטטוס', value: <ChipStatusTag status={chip.status} /> },
-    { label: 'הונפק', value: <span className="chip-num">{issuedLabel(chip.issued_at)}</span> },
+    { label: 'הונפק', value: <Num>{issuedLabel(chip.issued_at)}</Num> },
     { label: 'סיום שכירות', value: <ChipLeaseCell state={lease} /> },
     { label: 'הזמנה', value: <OrderCell order={chip.order_ref} onOpen={onOrderOpen} /> },
     { label: 'מנפיק', value: chip.issued_by_name || <Dash /> },
@@ -202,8 +237,11 @@ function ChipCard({
       <dl className="grid grid-cols-[minmax(84px,auto)_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
         {facts.map((f) => (
           <div key={f.label} className="contents">
-            <dt className="text-[12px] font-bold text-[var(--chip-ink-soft)]">{f.label}</dt>
-            <dd className={cn(CELL, 'flex min-h-6 items-center')}>{f.value}</dd>
+            <dt className="text-start text-[12px] font-bold text-[var(--chip-ink-soft)]">{f.label}</dt>
+            {/* The value sits in a right-to-left box of its own: a number that
+                were the flex item itself would be a left-to-right block, and a
+                long one that wraps would start at the far edge. */}
+            <dd className={cn(CELL, 'flex min-h-6 items-center justify-start')} data-testid="chips-card-value"><span className="min-w-0">{f.value}</span></dd>
           </div>
         ))}
       </dl>
@@ -284,19 +322,19 @@ export function ChipsTable({
     <div className="@container">
       {/* Table — from a 760px card */}
       <div role="table" aria-label="צ׳יפים" className="hidden @min-[760px]:block" data-testid="chips-table">
-        <div role="row" className={cn('grid items-center gap-x-2 border-b border-[var(--chip-border)] bg-[var(--chip-panel-alt)] px-4 py-1', COLS)}>
-          <SortHead label="דירה" sortKey="apartment" sort={shownSort} onSort={onSort} />
-          <SortHead label="מחזיק הצ׳יפ" sortKey="holder" sort={shownSort} onSort={onSort} />
-          <Head>סוג מחזיק</Head>
-          <Head>מספר צ׳יפ</Head>
-          <Head>סוג צ׳יפ</Head>
-          <Head>צ׳יפים למחזיק</Head>
-          <Head>סטטוס</Head>
-          <SortHead label="הונפק" sortKey="issued" sort={shownSort} onSort={onSort} />
-          <SortHead label="סיום שכירות" sortKey="lease" sort={shownSort} onSort={onSort} />
-          <Head>הזמנה</Head>
-          <Head>מנפיק</Head>
-          <Head>הערות</Head>
+        <div role="row" data-testid="chips-head" className={cn('grid items-center gap-x-2 border-b border-[var(--chip-border)] bg-[var(--chip-panel-alt)] px-4 py-1', COLS)}>
+          <SortHead label="דירה" sortKey="apartment" col="apartment" sort={shownSort} onSort={onSort} />
+          <SortHead label="מחזיק הצ׳יפ" sortKey="holder" col="holder" sort={shownSort} onSort={onSort} />
+          <Head col="role">סוג מחזיק</Head>
+          <Head col="number">מספר צ׳יפ</Head>
+          <Head col="type">סוג צ׳יפ</Head>
+          <Head col="count">צ׳יפים למחזיק</Head>
+          <Head col="status">סטטוס</Head>
+          <SortHead label="הונפק" sortKey="issued" col="issued" sort={shownSort} onSort={onSort} />
+          <SortHead label="סיום שכירות" sortKey="lease" col="lease" sort={shownSort} onSort={onSort} />
+          <Head col="order">הזמנה</Head>
+          <Head col="issuer">מנפיק</Head>
+          <Head col="notes">הערות</Head>
         </div>
 
         {items.map((c, i) => {
@@ -315,18 +353,18 @@ export function ChipsTable({
                 COLS,
               )}
             >
-              <span role="cell" className={cn(CELL, 'chip-num font-bold')}>{c.apartment_number}</span>
-              <span role="cell" className={CELL}><HolderCell chip={c} onHolderClick={onHolderClick} nameClass="text-[13.5px]" /></span>
-              <span role="cell" className={CELL}>{RESIDENT_ROLE_SHORT[c.resident_role] ?? c.resident_role}</span>
-              <span role="cell" className={cn(CELL, 'chip-num')} data-testid="chips-row-number">{c.chip_number}</span>
-              <span role="cell" className={CELL}>{CHIP_TYPE_LABEL[c.chip_type]}</span>
-              <span role="cell" className={cn(CELL, 'chip-num')} data-testid="chips-row-count">{c.holder_chip_count}</span>
-              <span role="cell" className={CELL}><ChipStatusTag status={c.status} /></span>
-              <span role="cell" className={cn(CELL, 'chip-num text-[var(--chip-ink-muted)]')}>{issuedLabel(c.issued_at)}</span>
-              <span role="cell" className={CELL}><ChipLeaseCell state={lease} /></span>
-              <span role="cell" className={CELL}><OrderCell order={c.order_ref} onOpen={onOrderOpen} /></span>
-              <span role="cell" className={cn(CELL, 'text-[var(--chip-ink-muted)]')}>{c.issued_by_name || <Dash />}</span>
-              <span role="cell" className={cn(CELL, 'flex')} data-testid="chips-row-notes-cell">
+              <span role="cell" data-col="apartment" className={cn(CELL, 'font-bold')}><Num>{c.apartment_number}</Num></span>
+              <span role="cell" data-col="holder" className={CELL}><HolderCell chip={c} onHolderClick={onHolderClick} nameClass="text-[13.5px]" /></span>
+              <span role="cell" data-col="role" className={CELL}>{RESIDENT_ROLE_SHORT[c.resident_role] ?? c.resident_role}</span>
+              <span role="cell" data-col="number" className={CELL} data-testid="chips-row-number"><Num>{c.chip_number}</Num></span>
+              <span role="cell" data-col="type" className={CELL}>{CHIP_TYPE_LABEL[c.chip_type]}</span>
+              <span role="cell" data-col="count" className={CELL} data-testid="chips-row-count"><Num>{c.holder_chip_count}</Num></span>
+              <span role="cell" data-col="status" className={CELL}><ChipStatusTag status={c.status} /></span>
+              <span role="cell" data-col="issued" className={cn(CELL, 'text-[var(--chip-ink-muted)]')}><Num>{issuedLabel(c.issued_at)}</Num></span>
+              <span role="cell" data-col="lease" className={CELL}><ChipLeaseCell state={lease} /></span>
+              <span role="cell" data-col="order" className={CELL}><OrderCell order={c.order_ref} onOpen={onOrderOpen} /></span>
+              <span role="cell" data-col="issuer" className={cn(CELL, 'text-[var(--chip-ink-muted)]')}>{c.issued_by_name || <Dash />}</span>
+              <span role="cell" data-col="notes" className={cn(CELL, 'flex')} data-testid="chips-row-notes-cell">
                 {(c.order_ref && <ChipOrderNotesText notes={c.order_ref} testId="chips-row-notes" />) || <Dash />}
               </span>
             </div>

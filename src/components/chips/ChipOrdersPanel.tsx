@@ -130,13 +130,17 @@ const NARROW = {
     cards: '@min-[734px]:hidden',
   },
 } as const;
+// ONE alignment for every column (29/11/2026, Ronen: the header and the cells
+// of each column share the same alignment — the start edge, right in RTL — and
+// a number is aligned like the text of its header, not centred or floating).
+// Until then the four number columns were centred under centred headers.
 const COL = {
-  number: 'text-center',
+  number: 'text-start',
   orderer: 'text-start',
   tags: 'text-start',
-  apartment: 'text-center',
-  quantity: 'text-center',
-  date: 'text-center',
+  apartment: 'text-start',
+  quantity: 'text-start',
+  date: 'text-start',
   payment: 'text-start',
   invoice: 'text-start',
   status: 'text-start',

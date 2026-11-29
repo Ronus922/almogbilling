@@ -2741,11 +2741,12 @@ test.describe('staff: the Orders tab', () => {
       await expect(page.getByTestId('chip-order-card').filter({ hasText: APT_T2 })).toBeVisible();
       await noSideScroll(page);
       await page.setViewportSize({ width: 1280, height: 800 });
-      // The four number columns (order number, apartment, quantity, date) are
-      // centred under their headers, the text columns start at the header's
-      // start edge.
+      // Every column starts at its header's start edge (until 29/11/2026 the
+      // four number columns — order number, apartment, quantity, date — were
+      // centred under centred headers).
       const aligns = await heads.evaluateAll((els) => els.map((el) => getComputedStyle(el).textAlign));
-      expect(aligns).toEqual(['center', 'start', 'start', 'center', 'center', 'center', 'start', 'start', 'start', 'start']);
+      // ONE alignment for every column since 29/11/2026 (Ronen): the start edge, as the header.
+      expect(aligns).toEqual(['start', 'start', 'start', 'start', 'start', 'start', 'start', 'start', 'start', 'start']);
 
       // A phone card holds the same facts, each on its own line: who (the name,
       // the role and the phone), the tags, what was ordered, the stage, the step.
