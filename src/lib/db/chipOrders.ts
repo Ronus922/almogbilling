@@ -1114,6 +1114,18 @@ export async function deleteChipOrderWithLeases(
     if (keys.length > 0 && !(await removeLeases(keys))) return 'file_failed';
     // The files are gone: so are their rows in the lease registry.
     await forgetLeaseUploads(client, keys);
+    // …and the chips that were issued for this order carry the same file since
+    // 29/11/2026 (issueChipGroupsInTx copies the holder line's lease to them):
+    // a chip must not keep pointing at a file that no longer exists. The end
+    // date stays on the chip — it is a fact about the renter, not about the file.
+    if (keys.length > 0) {
+      await client.query(
+        `update public.chips
+            set lease_file_key = null, lease_file_name = null, lease_file_mime = null, lease_file_size = null, updated_at = now()
+          where lease_file_key = any($1::text[])`,
+        [keys],
+      );
+    }
     await client.query(`delete from public.chip_orders where id = $1`, [id]);
     return 'deleted';
   });

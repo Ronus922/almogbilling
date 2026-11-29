@@ -566,6 +566,18 @@ export async function issueChipGroupsInTx(
     const fee = group.issuance_fee ?? input.issuance_fee ?? null;
     const feeCharged = group.fee_charged ?? input.fee_charged ?? false;
 
+    // The lease of the ORDER reaches the chips (29/11/2026, Ronen — order
+    // 1042): a renter who ordered on the public page uploaded the lease and
+    // gave its end date there, and both sit on the order's holder line. The
+    // order window's save never passed them on, so the chips had neither and
+    // the chips tab said "חסר תאריך". The copy is made HERE, by the one
+    // function every path issues through, from the holder line itself — not
+    // from what a window chose to send. What the group brings of its own (the
+    // reception window: its block's lease and date) wins.
+    const fromOrder = await orderLeaseOf(client, group.order_holder_id ?? null, orderItemId, role);
+    const lease = group.lease ?? fromOrder.lease;
+    const leaseEndDate = group.lease_end_date ?? fromOrder.lease_end_date;
+
     for (const num of numbers) {
       let chip: Chip;
       try {
@@ -588,8 +600,8 @@ export async function issueChipGroupsInTx(
             input.notes ?? null, orderItemId,
             group.order_holder_id ?? null,
             group.holder_email?.trim() || null,
-            group.lease?.key ?? null, group.lease?.name ?? null, group.lease?.mime ?? null, group.lease?.size ?? null,
-            group.lease_end_date ?? null,
+            lease?.key ?? null, lease?.name ?? null, lease?.mime ?? null, lease?.size ?? null,
+            leaseEndDate,
             group.reception_record_id ?? null,
           ],
         );
@@ -619,6 +631,55 @@ export async function issueChipGroupsInTx(
     }
   }
   return { items: created, updated };
+}
+
+/**
+ * The lease an ORDER holds for the person a chip is issued to: the file and
+ * the end date of the holder line (the public form stores them there), then of
+ * the person's own line when this one only holds their paid extras
+ * (extra_of_holder_id), then — a renter or an operator only — of the apartment
+ * line (orders placed before 20/11/2026 kept one lease per apartment). The
+ * file's four fields always come from ONE row.
+ */
+async function orderLeaseOf(
+  client: PoolClient,
+  holderId: string | null,
+  itemId: string | null,
+  role: ChipResidentRole,
+): Promise<{ lease: ChipLeaseRef | null; lease_end_date: string | null }> {
+  if (!holderId && !itemId) return { lease: null, lease_end_date: null };
+  const lineToo = role === 'tenant' || role === 'operator';
+  const row = (
+    await client.query<{ key: string | null; name: string | null; mime: string | null; size: number | null; lease_end_date: string | null }>(
+      `select f.key, f.name, f.mime, f.size,
+              to_char(coalesce(h.lease_end_date, p.lease_end_date,
+                               case when $3::boolean then i.lease_end_date end,
+                               case when $3::boolean then pi.lease_end_date end), 'YYYY-MM-DD') as lease_end_date
+         from (select $1::uuid as holder_id, $2::uuid as item_id) q
+         left join public.chip_order_holders h on h.id = q.holder_id
+         left join public.chip_order_holders p on p.id = h.extra_of_holder_id
+         left join public.chip_order_items i on i.id = coalesce(h.item_id, q.item_id)
+         left join public.chip_order_items pi on pi.id = p.item_id
+         left join lateral (
+           select v.key, v.name, v.mime, v.size
+             from (values
+                    (1, h.lease_file_key, h.lease_file_name, h.lease_file_mime, h.lease_file_size),
+                    (2, p.lease_file_key, p.lease_file_name, p.lease_file_mime, p.lease_file_size),
+                    (3, case when $3::boolean then i.lease_file_key end, i.lease_file_name, i.lease_file_mime, i.lease_file_size),
+                    (4, case when $3::boolean then pi.lease_file_key end, pi.lease_file_name, pi.lease_file_mime, pi.lease_file_size)
+                  ) as v(rank, key, name, mime, size)
+            where v.key is not null and v.name is not null
+            order by v.rank
+            limit 1
+         ) f on true`,
+      [holderId, itemId, lineToo],
+    )
+  ).rows[0];
+  if (!row) return { lease: null, lease_end_date: null };
+  return {
+    lease: row.key && row.name ? { key: row.key, name: row.name, mime: row.mime, size: row.size } : null,
+    lease_end_date: row.lease_end_date,
+  };
 }
 
 /**

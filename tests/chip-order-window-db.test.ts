@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { requireSeededAdmin } from './db-fixtures';
 
@@ -30,10 +31,12 @@ vi.mock('@/lib/db', () => ({
 const orders = await import('@/lib/db/chipOrders');
 const win = await import('@/lib/db/chipOrderWindow');
 const { issueChipGroups } = await import('@/lib/db/chips');
+const reception = await import('@/lib/db/chipReception');
+const { EMPTY_RECEPTION_ORDERER } = await import('@/lib/chipOrders/reception');
 const { DEFAULT_CHIP_ORDER_SETTINGS } = await import('@/lib/chipOrders/model');
 
 const tag = String(Date.now()).slice(-6);
-const apt = { a: `992${tag}1`, b: `992${tag}2`, c: `992${tag}3` };
+const apt = { a: `992${tag}1`, b: `992${tag}2`, c: `992${tag}3`, d: `992${tag}4` };
 const made = { contacts: [] as string[], orders: [] as string[] };
 const ids: Record<string, string> = {};
 let admin: { id: string; name: string };
@@ -62,6 +65,8 @@ d('chip order window on the DB', () => {
       await pool.query(`delete from public.chips where id = $1`, [c.id]);
     }
     for (const id of made.orders) await pool.query(`delete from public.chip_orders where id = $1`, [id]);
+    // The no-charge save of the lease test leaves a reception record on its apartment.
+    for (const id of made.contacts) await pool.query(`delete from public.chip_reception_records where contact_id = $1`, [id]);
     for (const id of made.contacts) await pool.query(`delete from public.contacts where id = $1`, [id]);
     await pool.end();
   });
@@ -280,5 +285,90 @@ d('chip order window on the DB', () => {
     expect(w2.holders[0].chips.map((c) => c.chip_number)).toEqual([num(8)]);
     expect(w2.order_all_linked).toBe(true);
     expect(await win.listActiveChipIdsOfTestOrder(o.id)).toHaveLength(1);
+  });
+
+  // 29/11/2026, Ronen — order 1042 (apartment 646): a renter ordered on the
+  // public page with a lease and its end date; both sat on the order's holder
+  // line and never reached the chips, so the chips tab said "חסר תאריך".
+  it('the lease of a renter\'s order — the file and the end date — reaches the chips issued for it; an owner of the same order gets none', async () => {
+    const key = `${randomUUID()}.pdf`;
+    const o = await orders.createChipOrder(
+      {
+        fullName: 'רן שוכר', phoneE164: '+972539300041', email: 'ran@example.test', address: 'הרצל 4, חיפה 3300000', role: 'tenant',
+        ip: null, isTest: true, phoneVerified: false, renterTermsAccepted: true,
+        rows: [
+          { role: 'tenant', fullName: 'רן שוכר', apartmentNumber: apt.d, chipsCount: 2, phoneE164: '+972539300041', email: 'ran@example.test',
+            lease: { objectKey: key, fileName: 'חוזה שכירות.pdf', mime: 'application/pdf', size: 4321 }, leaseEndDate: '2031-05-31' },
+          { role: 'owner', fullName: 'בעלים רשום', apartmentNumber: apt.d, chipsCount: 1, phoneE164: '+972539300042', email: null, lease: null, leaseEndDate: null },
+        ],
+      },
+      DEFAULT_CHIP_ORDER_SETTINGS,
+    );
+    made.orders.push(o.id);
+    const t = (await pool.query<{ t: string }>(`select tracking_token as t from public.chip_orders where id = $1`, [o.id])).rows[0]!.t;
+    await orders.markTestChipOrderPaid(t);
+    const item = await itemOf(o.id, apt.d);
+    const w = (await win.getChipOrderWindow(item))!;
+    const renter = w.holders.find((h) => h.role === 'tenant')!;
+    const owner = w.holders.find((h) => h.role === 'owner')!;
+    // The order window shows the lease of the renter's line.
+    expect(renter).toMatchObject({ lease_file_key: key, lease_file_name: 'חוזה שכירות.pdf', lease_end_date: '2031-05-31' });
+
+    // The save sends no lease at all — exactly as the order window does.
+    await win.saveChipOrderWindow(o.id, {
+      holders: [
+        { id: renter.id, item_id: item, role: 'tenant', full_name: 'רן שוכר', phone: '0539300041', email: 'ran@example.test',
+          new_chips: [{ number: num(41), chip_type: 'physical' }, { number: num(42), chip_type: 'app' }] },
+        { id: owner.id, item_id: item, role: 'owner', full_name: 'בעלים רשום', phone: '0539300042', email: null,
+          new_chips: [{ number: num(43), chip_type: 'physical' }] },
+      ],
+    }, admin, PRICE);
+    const leaseOf = async (numbers: string[]) => (await pool.query(
+      `select chip_number, resident_role, lease_file_key, lease_file_name, lease_file_mime, lease_file_size,
+              to_char(lease_end_date, 'YYYY-MM-DD') as lease_end_date
+         from public.chips where chip_number = any($1::text[]) order by chip_number`, [numbers])).rows;
+    const lease = { lease_file_key: key, lease_file_name: 'חוזה שכירות.pdf', lease_file_mime: 'application/pdf', lease_file_size: 4321, lease_end_date: '2031-05-31' };
+    const none = { lease_file_key: null, lease_file_name: null, lease_file_mime: null, lease_file_size: null, lease_end_date: null };
+    expect(await leaseOf([num(41), num(42), num(43)])).toEqual([
+      { chip_number: num(41), resident_role: 'tenant', ...lease },
+      { chip_number: num(42), resident_role: 'tenant', ...lease },
+      { chip_number: num(43), resident_role: 'owner', ...none },
+    ]);
+
+    // The chips tab reads the date from the chip — the renter's is there now.
+    const { listChips } = await import('@/lib/db/chips');
+    const listed = await listChips({ contact_id: ids.d! });
+    expect(Object.fromEntries(listed.map((c) => [c.chip_number, c.lease_end_date]))).toEqual({ [num(41)]: '2031-05-31', [num(42)]: '2031-05-31', [num(43)]: null });
+
+    // One more chip for the same renter from the issue window of the apartment
+    // ("הנפקת צ׳יפ"): the block carries the lease its chips hold — the order's
+    // file — and the save accepts it, because a chip of this apartment already
+    // carries that key.
+    const more = await reception.saveReceptionWindow(
+      { contact_id: ids.d!, groups: [{ resident_role: 'tenant', holder_name: 'רן שוכר', holder_phone: '0539300041', chip_type: 'physical', numbers: [num(44)],
+          lease: { key, name: 'חוזה שכירות.pdf', mime: 'application/pdf', size: 4321 }, lease_end_date: '2031-05-31' }] },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'none', amount: 0 } },
+      PRICE,
+      admin,
+    );
+    expect(more.items).toHaveLength(1);
+    expect(await leaseOf([num(44)])).toEqual([{ chip_number: num(44), resident_role: 'tenant', ...lease }]);
+    // …and the same key is still refused for another apartment.
+    await expect(reception.saveReceptionWindow(
+      { contact_id: ids.c!, groups: [{ resident_role: 'other', holder_name: 'לוקח חוזה', chip_type: 'physical', numbers: [num(45)],
+          lease: { key, name: 'שלי.pdf', mime: 'application/pdf', size: 4321 } }] },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'none', amount: 0 } },
+      PRICE,
+      admin,
+    )).rejects.toMatchObject({ code: 'lease_in_use' });
+
+    // A test order is deleted with its lease file: the chips keep the end date
+    // (a fact about the renter) and stop pointing at a file that is gone.
+    const removed: string[] = [];
+    expect(await orders.deleteChipOrderWithLeases(o.id, 'test', async (keys) => { removed.push(...keys); return true; })).toBe('deleted');
+    made.orders.splice(made.orders.indexOf(o.id), 1);
+    expect(removed).toEqual([key]);
+    expect((await leaseOf([num(41), num(42), num(44)])).map((c) => [c.lease_file_key, c.lease_file_name, c.lease_end_date]))
+      .toEqual([[null, null, '2031-05-31'], [null, null, '2031-05-31'], [null, null, '2031-05-31']]);
   });
 });
