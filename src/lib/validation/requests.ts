@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { normalizeLegalContact, type LegalContact } from '@/lib/validation/legalContact';
 import { validatePhone } from '@/lib/validation';
 import { CHIP_RESIDENT_ROLES } from '@/lib/constants/chips';
-import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS } from '@/lib/chipOrders/model';
+import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, HELP_WHATSAPP_RE } from '@/lib/chipOrders/model';
 import { isPickupPersonKey } from '@/lib/chipOrders/pickup';
 import { WHATSAPP_ATTACHMENT_LIMITS, WHATSAPP_MESSAGE_MAX_FILES } from '@/lib/constants/whatsappAttachments';
 import { FINANCE_RECEIPT_LIMITS } from '@/lib/constants/finance';
@@ -246,6 +246,17 @@ const chipHolderUpdateSchema = z
   });
 
 export const chipHolderUpdatesSchema = z.array(chipHolderUpdateSchema).max(50, 'too_many_updates');
+
+// POST /api/chips/leases/extend — "הארכת שכירות" of a renter's holder block
+// (28/11/2026): the new end date for every chip of that renter, and optionally
+// a new lease file (already uploaded through POST /api/chips/leases).
+export const chipLeaseExtendSchema = z.object({
+  contact_id: z.string().uuid('דירה לא תקינה'),
+  chip_ids: z.array(z.string().uuid('צ׳יפ לא תקין')).min(1, 'לא נבחרו צ׳יפים').max(50, 'יותר מדי צ׳יפים'),
+  lease_end_date: chipDay,
+  lease: chipLeaseRefSchema.nullable().optional(),
+});
+export type ChipLeaseExtendInput = z.infer<typeof chipLeaseExtendSchema>;
 
 // POST /api/suppliers + PATCH /api/suppliers/:id — `additional_contacts`: the
 // supplier's 2nd, 3rd… contact people (the primary one stays in the supplier's
@@ -642,6 +653,11 @@ export const chipOrderSettingsBodySchema = z.object({
   pickupText: z.string().trim().max(500, 'הטקסט ארוך מדי'),
   termsText: z.string().trim().max(4000, 'הטקסט ארוך מדי'),
   ordersOpen: z.boolean(),
+  // "נתקעת בתשלום?" (28/11/2026): an Israeli mobile, or empty to hide the line.
+  // Optional: a /settings tab opened before it existed saves without it.
+  helpWhatsapp: z.string().trim().transform((v) => v.replace(/[\s-]/g, ''))
+    .refine((v) => v === '' || HELP_WHATSAPP_RE.test(v), 'מספר וואטסאפ לא תקין — נייד ישראלי (05X) או ריק')
+    .optional(),
 });
 
 /** POST /api/chip-orders/test-mode — switch the test mode of /chip-order. */

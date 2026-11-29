@@ -21,6 +21,10 @@ export const CHIP_NOTE_MAX = 500;
 export const ORDERER_NOTE_LABEL = 'הערת המזמין';
 export const GUARD_NOTE_LABEL = 'הערה לשומר';
 export const DELIVERY_NOTE_LABEL = 'הערת מסירה';
+/** The short labels of the chips tab's "הערות" column (28/11/2026, Ronen). */
+export const ORDERER_NOTE_SHORT = 'מזמין';
+export const GUARD_NOTE_SHORT = 'לשומר';
+export const DELIVERY_NOTE_SHORT = 'מסירה';
 
 export type ChipNoteKind = 'orderer' | 'guard' | 'delivery';
 

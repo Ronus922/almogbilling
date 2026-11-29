@@ -75,8 +75,9 @@ const nextConfig: NextConfig = {
       // And no Referer at all (13/11/2026): their URLs carry a secret (the test
       // link's ?test=<token>, the tracking token), which would otherwise ride
       // on every request the page makes — into nginx's access log, and to the
-      // processor's frames.
-      ...["/chip-order", "/chip-order/:path*"].map((source) => ({
+      // processor's frames. /t/<code> is the SHORT tracking link (29/11/2026):
+      // the same page, and its code is a secret of the same kind.
+      ...["/chip-order", "/chip-order/:path*", "/t/:path*"].map((source) => ({
         source,
         headers: [
           { key: "Cache-Control", value: "private, no-store" },

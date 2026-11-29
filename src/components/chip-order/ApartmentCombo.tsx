@@ -9,8 +9,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export function ApartmentCombo({
-  apartments, value, onChange, open, onOpenChange, disabled, invalid, label,
+  id, apartments, value, onChange, open, onOpenChange, disabled, invalid, describedBy, label,
 }: {
+  /** The button's id — the form puts the cursor here when no apartment is chosen. */
+  id?: string;
   apartments: readonly string[];
   value: string;
   onChange: (apartment: string) => void;
@@ -18,6 +20,8 @@ export function ApartmentCombo({
   onOpenChange: (open: boolean) => void;
   disabled?: boolean;
   invalid?: boolean;
+  /** The id(s) of what describes the button — its error message, when it has one. */
+  describedBy?: string;
   /** Accessible name of the button ("דירה, שורה 2"). */
   label: string;
 }) {
@@ -53,7 +57,9 @@ export function ApartmentCombo({
   return (
     <div className="cr-combo" ref={root}>
       <button
+        id={id}
         type="button"
+        aria-describedby={describedBy}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}

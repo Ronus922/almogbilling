@@ -72,7 +72,7 @@ import {
   RECEPTION_CONFIRMED_METHODS, extraChipsOf, receptionAmount, receptionMethodInForce, receptionPaymentReason,
   type ReceptionContext, type ReceptionPaymentMethod,
 } from '@/lib/chipOrders/reception';
-import type { ChipResidentRole, ChipType } from '@/lib/types/chips';
+import type { ChipResidentRole, ChipType, ContactResidents } from '@/lib/types/chips';
 import { HolderRegistryButton } from '../ChipOrderSection';
 import {
   AlertIco, AmberNote, ChipAllocation, DiscardDialog, HolderBlock, IssueSheetFrame, IssueSheetFooter, PlusIco, ROLE_SHORT, RoleSegment,
@@ -306,6 +306,30 @@ export function OrderIssueSheet({
 
   const items = win?.items ?? [];
   const aptOf = (itemId: string) => items.find((i) => i.id === itemId)?.apartment_number ?? '';
+
+  // The registry's names of each apartment of the order (28/11/2026): where
+  // the name on a block differs from the registry's for that role, the block
+  // says so quietly — "במרשם: X". Read only; the registry changes only on
+  // "עדכן בכרטיס הדייר".
+  const contactIds = useMemo(() => [...new Set((win?.items ?? []).map((i) => i.contact_id))].sort().join(','), [win]);
+  const [registry, setRegistry] = useState<Record<string, ContactResidents['residents']>>({});
+  useEffect(() => {
+    if (!open || !contactIds) return;
+    let cancelled = false;
+    void Promise.all(contactIds.split(',').map(async (id) => {
+      const res = await fetch(`/api/contacts/${id}/residents`, { credentials: 'include' }).catch(() => null);
+      const data = res?.ok ? ((await res.json().catch(() => null)) as ContactResidents | null) : null;
+      return [id, data?.residents ?? []] as const;
+    })).then((pairs) => { if (!cancelled) setRegistry(Object.fromEntries(pairs)); });
+    return () => { cancelled = true; };
+  }, [open, contactIds, version]);
+  const registryNameOf = (b: Block): string | null => {
+    if (b.role !== 'owner' && b.role !== 'tenant' && b.role !== 'operator') return null;
+    const contact = items.find((i) => i.id === b.itemId)?.contact_id;
+    const name = (contact ? registry[contact] ?? [] : []).find((r) => r.role === b.role)?.name?.trim() || null;
+    const mine = b.name.trim().replace(/\s+/g, ' ');
+    return name && mine && name.replace(/\s+/g, ' ') !== mine ? name : null;
+  };
 
   // ── Derived ──────────────────────────────────────────────────────────────
 
@@ -661,7 +685,11 @@ export function OrderIssueSheet({
                       <div className="ci-fld">
                         <label htmlFor={`oh-name-${b.key}`}>שם מלא</label>
                         <input id={`oh-name-${b.key}`} type="text" value={b.name} disabled={frozen} placeholder="שם מלא"
+                          aria-describedby={registryNameOf(b) ? `oh-registry-${b.key}` : undefined}
                           onChange={(e) => patch(b.key, { name: e.target.value })} />
+                        {registryNameOf(b) && (
+                          <span id={`oh-registry-${b.key}`} className="ci-regname" data-testid="holder-registry-name">במרשם: {registryNameOf(b)}</span>
+                        )}
                       </div>
                       <div className="ci-fld">
                         <label htmlFor={`oh-apt-${b.key}`}>דירה</label>

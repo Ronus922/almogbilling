@@ -92,6 +92,25 @@ export function documentDescription(orderNumber: number, apartments: string[]): 
   return `כרטיסי בקרת כניסה — הזמנה ${orderNumber}${where}`;
 }
 
+/** The name the document is made out to ("לכבוד", 28/11/2026, Ronen): the
+ *  person who ordered and paid — the orderer's name as the order holds it (a
+ *  public order: its first row's person; a reception order: the orderer typed
+ *  in the window, or its first holder). An order with no name of its own (the
+ *  database refuses one today — this is the guard if that ever changes): its
+ *  first chip holder's name; with neither, the apartment ("דירה 12" /
+ *  "דירות 12, 14"); with no apartment either, the order ("הזמנה N"). Never the
+ *  product — "כרטיס בקרת כניסה" is the income row and the description only. */
+export function documentClientName(p: { ordererName: string | null; firstHolderName: string | null; apartments: string[]; orderNumber: number }): string {
+  const orderer = (p.ordererName ?? '').trim();
+  if (orderer) return orderer;
+  const holder = (p.firstHolderName ?? '').trim();
+  if (holder) return holder;
+  const apts = [...new Set(p.apartments.map((a) => a.trim()).filter(Boolean))];
+  if (apts.length === 1) return `דירה ${apts[0]}`;
+  if (apts.length > 1) return `דירות ${apts.join(', ')}`;
+  return `הזמנה ${p.orderNumber}`;
+}
+
 /** The income rows of an order's apartment lines (the price snapshot of each
  *  line: the first `threshold` chips at unit_price, the rest at price_above —
  *  since 21/11/2026 one flat price), merged by price. */

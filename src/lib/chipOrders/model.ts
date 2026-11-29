@@ -123,6 +123,10 @@ export interface ChipOrderSettings {
   termsText: string;
   /** The page switch. Effective only when Grow is configured as well. */
   ordersOpen: boolean;
+  /** "נתקעת בתשלום?" under the pay button of /chip-order (28/11/2026, Ronen):
+   *  an Israeli mobile number (05X, 10 digits) the line opens in WhatsApp.
+   *  Empty = the line is not shown. */
+  helpWhatsapp: string;
 }
 
 export const DEFAULT_CHIP_ORDER_SETTINGS: ChipOrderSettings = {
@@ -130,7 +134,18 @@ export const DEFAULT_CHIP_ORDER_SETTINGS: ChipOrderSettings = {
   pickupText: '',
   termsText: '',
   ordersOpen: false,
+  helpWhatsapp: '0526628944',
 };
+
+/** A stored help number as the settings keep it: an Israeli mobile, 05X + 8 digits. */
+export const HELP_WHATSAPP_RE = /^05\d{8}$/;
+
+/** The WhatsApp link of the help line (https://wa.me/972…), or null when the
+ *  setting is empty or not an Israeli mobile — then the line is not shown. */
+export function whatsappHelpUrl(local: string): string | null {
+  const digits = local.replace(/[\s-]/g, '');
+  return HELP_WHATSAPP_RE.test(digits) ? `https://wa.me/972${digits.slice(1)}` : null;
+}
 
 export const CHIP_ORDER_LIMITS = {
   /** Chips one apartment may order in one order (Ronen, 21/11/2026 noon),
@@ -379,6 +394,9 @@ export interface ChipOrderRow {
   /** "סגירה ידנית" (27/11/2026): the step a super admin closed by hand —
    *  tagged "נסגרה ידנית" for good. Null = it was not. */
   closed_by_hand_step?: CloseByHandStep | null;
+  /** Paid by card while its agreement boxes were not recorded (28/11/2026):
+   *  tagged "שולם בלי אישור התנאים". */
+  consent_missing?: boolean;
 }
 
 /** One "פרטי הזמנה" section of the issue window: an OPEN order of the same

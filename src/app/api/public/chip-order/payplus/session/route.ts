@@ -6,7 +6,7 @@ import { getClientIp } from '@/lib/http/clientIp';
 import { appUrl } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { getChipOrderSettings } from '@/lib/db/appSettings';
-import { agorot, CONSENT_REQUIRED, consentMissing, getCardOrderByToken, LEASE_REQUIRED, leaseMissing, setCardSession } from '@/lib/db/chipOrderCard';
+import { agorot, getCardOrderByToken, LEASE_REQUIRED, leaseMissing, setCardSession } from '@/lib/db/chipOrderCard';
 import { createHostedFieldsSession, disablePaymentRequest, PayPlusApiError } from '@/lib/payplus/client';
 import { priceLine } from '@/lib/chipOrders/model';
 import { cardHolderPhone, type CardSession } from '@/lib/chipOrders/card';
@@ -30,6 +30,11 @@ export const dynamic = 'force-dynamic';
 //     session's environment is always the order's kind;
 //   - the order is found by its tracking token (32 random bytes — held by the
 //     browser that saved the order) and must still be pending_payment;
+//   - a renter's lease is on the order (2.2, 27/11/2026). The agreement boxes
+//     are NOT asked for here (28/11/2026, Ronen): the resident types the card
+//     before ticking them, and the page records them on the order before it
+//     charges. A payment that arrives without them is paid and flagged
+//     (recordCardPayment);
 //   - flat ceilings per IP and per order.
 // THE AMOUNT IS COMPUTED HERE: all chips of the saved order × the price of the
 // settings, and it must equal the total frozen on the order — otherwise no
@@ -62,8 +67,6 @@ export async function POST(req: Request) {
 
   const order = await getCardOrderByToken(body.data.trackingToken);
   if (!order || !orderMayPayByCard(cfg, order)) return err(409, 'ההזמנה אינה ממתינה לתשלום.');
-  // Decision 3.5: the agreement boxes, recorded on the order, before any payment window.
-  if (consentMissing(order)) return err(409, CONSENT_REQUIRED, { state: 'terms_required' });
   // 2.2: every renter's lease is on the order before any payment window.
   if (leaseMissing(order)) return err(409, LEASE_REQUIRED, { state: 'lease_required' });
 

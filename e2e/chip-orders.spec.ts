@@ -2312,13 +2312,15 @@ test.describe('staff: the Orders tab', () => {
       await expect(r.locator('[data-col="action"]').locator('button, a, [role="button"]')).toHaveCount(0);
     }
     // A 1024px window with the menu panel open leaves the card narrower than
-    // the table: the table scrolls sideways inside the card, and the action
-    // column stays pinned to the card's edge — in sight without scrolling.
+    // the table. Nothing scrolls inside the card (28/11/2026, Ronen: "no
+    // scrolling inside the table, ever"): the rows are the cards there, with
+    // the same next step in sight.
     await page.setViewportSize({ width: 1024, height: 800 });
     const table = page.getByTestId('chip-orders-table');
-    expect(await table.evaluate((el) => el.scrollWidth > el.parentElement!.clientWidth), 'the table is wider than its card at 1024').toBe(true);
-    await expect(rowA.getByTestId('chip-order-row-waiting')).toBeInViewport({ ratio: 1 });
-    await expect(rowA.getByTestId('chip-order-row-reason')).toBeInViewport({ ratio: 1 });
+    await expect(table).toBeHidden();
+    const cardA = page.getByTestId('chip-order-card').filter({ hasText: APT_ROW }).first();
+    await expect(cardA.getByTestId('chip-order-row-waiting')).toBeInViewport({ ratio: 1 });
+    await expect(cardA.getByTestId('chip-order-row-reason')).toBeInViewport({ ratio: 1 });
     await noSideScroll(page);
     // The assistant's floating button lives in that same corner of the screen.
     // Scrolled to the end, the LAST row's button is clear of it: the card
@@ -2328,7 +2330,7 @@ test.describe('staff: the Orders tab', () => {
     // reception, whose action is the plain label "נאסף" — "ביטול וזיכוי" for an
     // admin since 27/11/2026 — or "בוטל" for one that was cancelled, which stays
     // in the tab. The lowest of them is measured.)
-    const lastAction = (await table.getByTestId('chip-order-row').last()
+    const lastAction = (await page.getByTestId('chip-order-card').last()
       .locator([
         '[data-testid="chip-order-row-waiting"]', '[data-testid="chip-order-row-ready"]', '[data-testid="chip-order-row-collected"]',
         '[data-testid="chip-order-row-done"]', '[data-testid="chip-order-row-cancelled"]', '[data-testid="chip-order-row-cancel"]',
@@ -2470,16 +2472,20 @@ test.describe('staff: the Orders tab', () => {
     expect(await apiRowIndex(page, o.item)).toBe(place);
     for (const p of olderPlaces) await expect(tableRow(page, p).getByTestId('chip-order-row-waiting')).toBeVisible();
 
-    // Every width the table is drawn at (640px and up; narrower is the phone
-    // card): the button is on the screen, inside the card, no sideways scroll.
+    // Every width: the button is on the screen, inside its row or card, no
+    // sideways scroll. Since 28/11/2026 nothing scrolls inside the card: where
+    // the card is narrower than the table, the rows are the cards.
     for (const width of [1280, 1024, 800, 640]) {
       await page.setViewportSize({ width, height: 800 });
-      const btn = row.getByTestId('chip-order-row-collected');
+      const tableShown = await page.getByTestId('chip-orders-table').isVisible();
+      if (width === 1280) expect(tableShown, 'the table at 1280px').toBe(true);
+      const holder = tableShown ? row : page.getByTestId('chip-order-card').nth(place);
+      const btn = holder.getByTestId('chip-order-row-collected');
       await expect(btn, `"נאסף" at ${width}px`).toBeVisible();
       const b = (await btn.boundingBox())!;
-      const card = (await page.getByTestId('chip-orders-table').locator('..').boundingBox())!;
-      expect(b.x, `"נאסף" inside the card at ${width}px`).toBeGreaterThanOrEqual(card.x - 0.5);
-      expect(b.x + b.width, `"נאסף" inside the card at ${width}px`).toBeLessThanOrEqual(card.x + card.width + 0.5);
+      const box = (await holder.boundingBox())!;
+      expect(b.x, `"נאסף" inside its row at ${width}px`).toBeGreaterThanOrEqual(box.x - 0.5);
+      expect(b.x + b.width, `"נאסף" inside its row at ${width}px`).toBeLessThanOrEqual(box.x + box.width + 0.5);
       await noSideScroll(page);
     }
     // A phone: the card carries the same button, 44px tall.
@@ -2728,26 +2734,19 @@ test.describe('staff: the Orders tab', () => {
       await fits('at 1920px');
       // A wide screen has room for the row on one line.
       expect(await headOrder('at 1920px')).toBe('one line');
-      // Narrower than the table (1024px with the menu panel open): the table
-      // scrolls inside the card, and the columns still answer their headers —
-      // the pinned action column too.
+      // Narrower than the table (1024px with the menu panel open): no box
+      // scrolls inside the card (28/11/2026) — the rows are the cards there.
       await page.setViewportSize({ width: 1024, height: 800 });
-      expect(await offItsHeader(table), 'at 1024px').toEqual([]);
+      await expect(table).toBeHidden();
+      await expect(page.getByTestId('chip-order-card').filter({ hasText: APT_T2 })).toBeVisible();
       await noSideScroll(page);
-      // At its minimum width the table still holds its columns: the floors of
-      // the columns, with the row's gaps and padding, fit inside every row —
-      // no last column sticking out past the row's own line. (The root font
-      // is 17px: a "12px" gap is 12.75px.)
-      expect(await table.evaluate((el) => el.scrollWidth > el.parentElement!.clientWidth), 'the table scrolls inside its card at 1024').toBe(true);
-      expect(
-        await table.evaluate((root) => [...root.children].map((row) => row.scrollWidth - row.clientWidth)),
-        'no row is wider than the table',
-      ).toEqual(await table.evaluate((root) => [...root.children].map(() => 0)));
-      // The four number columns (order number, apartment, quantity, date) are
-      // centred under their headers, the text columns start at the header's
-      // start edge.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      // Every column starts at its header's start edge (until 29/11/2026 the
+      // four number columns — order number, apartment, quantity, date — were
+      // centred under centred headers).
       const aligns = await heads.evaluateAll((els) => els.map((el) => getComputedStyle(el).textAlign));
-      expect(aligns).toEqual(['center', 'start', 'start', 'center', 'center', 'center', 'start', 'start', 'start', 'start']);
+      // ONE alignment for every column since 29/11/2026 (Ronen): the start edge, as the header.
+      expect(aligns).toEqual(['start', 'start', 'start', 'start', 'start', 'start', 'start', 'start', 'start', 'start']);
 
       // A phone card holds the same facts, each on its own line: who (the name,
       // the role and the phone), the tags, what was ordered, the stage, the step.
@@ -2831,14 +2830,13 @@ test.describe('staff: the Orders tab', () => {
     await search.fill(APT_CH);
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText(`EX${tag}1`);
-    // From 27/11/2026 the chip's order follows: its number and its three
-    // notes (empty here — these chips were issued without an order).
-    const headers = ['מחזיק', 'דירה', 'תפקיד', 'מספר צ׳יפ', 'סוג', 'סטטוס', 'הונפק', 'מנפיק', 'מס׳ הזמנה', 'הערת המזמין', 'הערה לשומר', 'הערת מסירה'];
-    const none = [null, null, null, null];
+    // The table's 12 columns, in its order (28/11/2026). No lease, no order,
+    // no notes here — these chips were issued without an order.
+    const headers = ['דירה', 'מחזיק הצ׳יפ', 'סוג מחזיק', 'מספר צ׳יפ', 'סוג צ׳יפ', 'צ׳יפים למחזיק', 'סטטוס', 'הונפק', 'סיום שכירות', 'הזמנה', 'מנפיק', 'הערות'];
     const sheet = [
-      ['בעלים ייצוא', APT_CH, 'בעל דירה', `EX${tag}1`, 'כרטיס', 'פעיל', '03/11/2026', 'בודק ייצוא', ...none],
-      ['בעלים ייצוא', APT_CH, 'בעל דירה', `EX${tag}2`, 'אפליקציה', 'לא פעיל', '02/11/2026', 'בודק ייצוא', ...none],
-      ['אורח ייצוא', APT_CH, 'אורח', `EX${tag}3`, 'כרטיס', 'פעיל', '01/11/2026', 'בודק ייצוא', ...none],
+      [APT_CH, 'בעלים ייצוא', 'בעלים', `EX${tag}1`, 'כרטיס', 2, 'פעיל', '03/11/2026', null, null, 'בודק ייצוא', null],
+      [APT_CH, 'בעלים ייצוא', 'בעלים', `EX${tag}2`, 'אפליקציה', 2, 'לא פעיל', '02/11/2026', null, null, 'בודק ייצוא', null],
+      [APT_CH, 'אורח ייצוא', 'אורח', `EX${tag}3`, 'כרטיס', 1, 'פעיל', '01/11/2026', null, null, 'בודק ייצוא', null],
     ];
 
     const excel = await download(page, 'chips-export');
@@ -2871,7 +2869,7 @@ test.describe('staff: the Orders tab', () => {
     expect(lines.some((l) => /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2} /.test(l!) && l!.endsWith(rev('תאריך הפקה:'))), 'the date').toBe(true);
     // A chip number, an apartment and a date in their reading order; Hebrew back to front.
     for (const asIs of [`EX${tag}1`, `EX${tag}2`, `EX${tag}3`, APT_CH, '03/11/2026']) expect(lines, asIs).toContain(asIs);
-    for (const hebrew of ['בעלים ייצוא', 'אורח ייצוא', 'בעל דירה', 'אורח', 'לא פעיל', 'אפליקציה', 'מספר צ׳יפ']) expect(lines, hebrew).toContain(rev(hebrew));
+    for (const hebrew of ['בעלים ייצוא', 'אורח ייצוא', 'בעלים', 'אורח', 'לא פעיל', 'אפליקציה', 'מספר צ׳יפ']) expect(lines, hebrew).toContain(rev(hebrew));
     expect(lines).toContain(`1 ${rev('מתוך')} 1 ${rev('עמוד')}`);
     // The table's order, top to bottom (a PDF's y grows upward).
     const y = (number: string) => ink.find((p) => p.text === number)!.y;
@@ -3059,7 +3057,7 @@ test.describe.serial('test mode', () => {
     await expect(page.getByTestId('chip-order-closed')).toHaveCount(0);
 
     // Every part of the form is on the screen from the start, and one button pays.
-    for (const title of ['ההזמנה', 'פרטי התקשרות', 'אישור ותשלום']) {
+    for (const title of ['ההזמנה', 'פרטי התקשרות', 'פרטי תשלום']) {
       await expect(page.locator('.cr-chead b').filter({ hasText: title })).toBeVisible();
     }
     // The contact details are the first row's from the start (26/11/2026): the box is
@@ -3069,7 +3067,7 @@ test.describe.serial('test mode', () => {
     await expect(page.locator('#co-email')).toHaveCount(0);
     await expect(page.getByTestId('chip-order-contact-same')).toHaveText('העדכונים והקבלה יישלחו אל: — · —');
     await expect(page.getByRole('checkbox', { name: /הפרטים שמסרתי הינם נכונים/ })).toBeVisible();
-    await expect(page.getByTestId('chip-order-pay')).toHaveText(/^תשלום מאובטח — /);
+    await expect(page.getByTestId('chip-order-pay')).toHaveText(/^תשלום מאובטח · /);
     await expect(page.getByLabel('קוד אימות')).toHaveCount(0);
     // No PayPlus sandbox here (CI): the card block is the reference's boxes, not
     // typeable, with the line that says what the button does instead; no wallets.
@@ -3177,7 +3175,11 @@ test.describe.serial('test mode', () => {
     await expect(done.locator('p.cr-msg')).toHaveText([
       'הנהלת הבניין תבדוק ותאמת שהפרטים שמסרת נכונים ותואמים, ועם אישור ההזמנה תישלח אליך הודעה על מועד איסוף הכרטיסים מעמדת השומר בלובי הבניין. ניתן להגיע לאיסוף בכל יום ובכל שעה, ללא תיאום מראש.',
       'קבלת הכרטיסים מותנית בהצגת תעודה מזהה התואמת לפחות לאחד מהמוטבים בהזמנה.',
+      // The short tracking link (29/11/2026): the site, /t/ and the order's
+      // 10-character code — never the long /chip-order/track/<token> link.
+      /^מעקב אחרי ההזמנה: \S+\/t\/[23456789abcdefghjkmnpqrstuvwxyz]{10}$/,
     ]);
+    await expect(done).not.toContainText('chip-order/track');
     await expect(done).not.toContainText('ההזמנה התקבלה בהצלחה');
     await expect(done).toContainText('בודק בדיקה (בעלים)');
     await expect(done).toContainText('שרה שוכרת (שוכר)');
@@ -3244,6 +3246,12 @@ test.describe.serial('test mode', () => {
       const last = messages.at(-1)?.message ?? '';
       return last.startsWith('[בדיקה]') && last.includes('מועד היעד להכנה');
     }, { timeout: 20_000 }).toBe(true);
+    // …and its tracking link is the SHORT one (29/11/2026): /t/<the order's code>.
+    const code = (await pool.query<{ short_code: string }>(`select short_code from public.chip_orders where id = $1`, [row.id])).rows[0]!.short_code;
+    const sentNow = (await (await fetch(`${STUB}/__messages?chatId=${encodeURIComponent(chatId)}`)).json()) as { messages: { message: string }[] };
+    const paidText = sentNow.messages.at(-1)?.message ?? '';
+    expect(paidText).toMatch(new RegExp(`מעקב אחרי ההזמנה: \\S+/t/${code}(\\n|$)`));
+    expect(paidText).not.toContain('chip-order/track');
     await ctx.close();
   });
 
@@ -3475,7 +3483,7 @@ test.describe.serial('test mode', () => {
 
     // 2. The first row has no email: the press stops on THAT field, nothing is saved.
     await pub.getByTestId('chip-order-pay').click();
-    await expect(firstEmailField.locator('.cr-err')).toHaveText('נדרש מייל — אליו תישלח הקבלה');
+    await expect(firstEmailField.locator('.cr-err')).toHaveText('אנא הזן כתובת מייל — אליה תישלח הקבלה');
     await expect(first.getByLabel('מייל')).toHaveClass(/cr-bad/);
     await expect(second.locator('.cr-err')).toHaveCount(0);
     expect(saves).toHaveLength(0);
@@ -3926,7 +3934,7 @@ test.describe.serial('"ביטול וזיכוי" of every order, and a cancellati
     // which would take an open popover with it): this one chip only.
     await expect(page.getByTestId('chips-table').getByTestId('chips-row')).toHaveCount(1);
     const chipRow = page.getByTestId('chips-table').getByTestId('chips-row').filter({ hasText: chip });
-    await expect(chipRow.getByTestId('chips-row-order-link')).toHaveText(`הזמנה ${o.order_number}`);
+    await expect(chipRow.getByTestId('chips-row-order-link')).toHaveText(String(o.order_number));
     // The icon opens on hover (a click right after the hover would toggle it
     // closed): hovered, and its text read in one go.
     await chipRow.getByTestId('chips-row-notes').hover();

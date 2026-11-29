@@ -3,8 +3,8 @@ import { parseJsonBody } from '@/lib/http/body';
 import { chipOrderTestFinishBodySchema } from '@/lib/validation/requests';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { getClientIp } from '@/lib/http/clientIp';
-import { appUrl } from '@/lib/config';
-import { markTestChipOrderPaid } from '@/lib/db/chipOrders';
+import { getChipOrderShortCode, markTestChipOrderPaid } from '@/lib/db/chipOrders';
+import { chipOrderTrackUrl } from '@/lib/chipOrders/trackUrl';
 import { CONSENT_REQUIRED, consentMissing, getCardOrderByToken, LEASE_REQUIRED, leaseMissing } from '@/lib/db/chipOrderCard';
 import { afterChipOrderPaid } from '@/lib/chipOrders/payment';
 import { isTestRequest } from '@/lib/chipOrders/testMode';
@@ -43,7 +43,9 @@ export async function POST(req: Request) {
   const body = await parseJsonBody(req, chipOrderTestFinishBodySchema);
   if (!body.ok) return body.response;
 
-  // Decision 3.5: the agreement boxes, recorded on the order, before it is "paid".
+  // Decision 3.5: the agreement boxes, recorded on the order, before it is
+  // "paid" — this IS the test order's charge (28/11/2026: they no longer gate
+  // the payment window, only the charge).
   const current = await getCardOrderByToken(body.data.trackingToken);
   if (current && consentMissing(current)) {
     return NextResponse.json({ ok: false, message: CONSENT_REQUIRED, state: 'terms_required' }, { status: 409, headers: H });
@@ -57,8 +59,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: 'הזמנת הבדיקה לא נמצאה או שכבר הושלמה.' }, { status: 409, headers: H });
   }
   after(() => afterChipOrderPaid(orderId, 'test_finish'));
+  // The short tracking link, as in every message (29/11/2026).
+  const shortCode = await getChipOrderShortCode(orderId);
   return NextResponse.json(
-    { ok: true, trackUrl: `${appUrl()}/chip-order/track/${body.data.trackingToken}` },
+    { ok: true, ...(shortCode ? { trackUrl: chipOrderTrackUrl(shortCode) } : {}) },
     { headers: H },
   );
 }

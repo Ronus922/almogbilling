@@ -141,8 +141,9 @@ export function sdkSaysPageExpired(response: unknown): boolean {
 export const CARD_TEXT = {
   /** Under the card boxes before the order is saved (they are not typeable yet). */
   idle: 'שדות הכרטיס ייפתחו מיד כשכל הפרטים שלמעלה יושלמו',
-  /** Saved, but the agreement boxes under the fields are not ticked yet (decision 3.5). */
-  consent: 'שדות הכרטיס ייפתחו אחרי סימון תיבות האישור שמתחת להם',
+  /** The pay press saved the order, and the server did not confirm the
+   *  agreement boxes: nothing is charged (28/11/2026). */
+  consentNotRecorded: 'לא הצלחנו לרשום את האישור שלך. הכרטיס לא חויב — נסו שוב.',
   /** The test link with no PayPlus sandbox configured (CI): the boxes never open. */
   testNoCard: 'מצב בדיקה בלי סליקה: שדות הכרטיס לא נפתחים, ולחיצה על התשלום מסיימת את הזמנת הבדיקה בלי חיוב.',
   /** The pay button opened the fields (they were not open yet) and stopped there. */
@@ -155,7 +156,6 @@ export const CARD_TEXT = {
   walletPaying: 'התשלום בארנק הדיגיטלי מתבצע — יש להשלים אותו בחלון שנפתח.',
   /** The transparent button over the wallet row while it may not charge. */
   walletGate: 'השלמת הפרטים לפני תשלום',
-  walletDivider: 'או תשלום בכרטיס אשראי',
   loading: 'פותחים את שדות התשלום המאובטחים…',
   verifying: 'מאמתים את התשלום מול חברת הסליקה…',
   unverified: 'התשלום נשלח, אבל עדיין לא התקבל עליו אישור מחברת הסליקה. אין צורך לשלם שוב — ברגע שיגיע האישור תישלח אליך הודעה. אפשר גם לבדוק שוב בעוד רגע.',
@@ -169,6 +169,19 @@ export const CARD_TEXT = {
   nameRequired: 'נדרש שם בעל הכרטיס, כפי שמופיע על הכרטיס',
   idInvalid: 'מספר תעודת זהות לא תקין',
 } as const;
+
+/**
+ * What is missing before the pay button (and the wallet buttons) may charge —
+ * the agreement boxes at the end of the form (28/11/2026, Ronen: the card is
+ * typed before them; only the charge waits). Null = nothing.
+ */
+export function consentMissingLine(agree: boolean, hasRenter: boolean, agreeRent: boolean): string | null {
+  const rentMissing = hasRenter && !agreeRent;
+  if (!agree && rentMissing) return 'כדי לשלם יש לסמן את שתי תיבות האישור.';
+  if (!agree) return hasRenter ? 'כדי לשלם יש לסמן גם את אישור הפרטים.' : 'כדי לשלם יש לסמן את תיבת האישור.';
+  if (rentMissing) return 'כדי לשלם יש לסמן גם את התחייבות השוכר.';
+  return null;
+}
 
 /** Under the card fields after they were opened again because the order's
  *  total changed: the processor's frames start empty. */
@@ -210,7 +223,27 @@ export function hostedFieldsCss(pageOrigin: string, wide: boolean, withFont = tr
     'html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}',
     'main{display:block;margin:0;padding:0;height:100%}',
     `${FIELD},${FIELD}:disabled{box-sizing:border-box;width:100%;height:100%;margin:0;padding:0 14px;border:0;outline:0;border-radius:0;background:transparent;box-shadow:none;-webkit-appearance:none;appearance:none;direction:ltr;text-align:left;font-family:Inter,Heebo,Arial,sans-serif;font-size:${size}px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:0;line-height:normal;color:#1a2233}`,
-    `${FIELD}::placeholder{color:#b4bacb;font-weight:500;opacity:1}`,
+    `${FIELD}::placeholder{color:#8a92a6;font-weight:500;opacity:1}`,
     `${FIELD}:focus{outline:0;box-shadow:none}`,
   ].join('');
+}
+
+/** The card-brand marks of the payment section (28/11/2026, the reference's
+ *  row above the card fields), in the reference's order. Only these have a
+ *  drawn mark; a brand PayPlus names that is not here gets none. */
+export const CARD_BRANDS = ['visa', 'mastercard', 'amex', 'isracard', 'diners'] as const;
+export type CardBrand = (typeof CARD_BRANDS)[number];
+
+/**
+ * The brands this terminal takes, from what PayPlus answered when the payment
+ * window opened — the SDK's init data, `data.supported_cards[]` with
+ * `credit_card_type_name` (seen live 28/11/2026: visa, mastercard, isracard,
+ * amex, diners). No list, or an unknown shape → none: the page never shows a
+ * brand PayPlus did not name.
+ */
+export function cardBrandsFrom(init: unknown): CardBrand[] {
+  const list = (init as { data?: { supported_cards?: unknown } } | null)?.data?.supported_cards;
+  if (!Array.isArray(list)) return [];
+  const named = new Set(list.map((c) => String((c as { credit_card_type_name?: unknown } | null)?.credit_card_type_name ?? '').trim().toLowerCase()));
+  return CARD_BRANDS.filter((b) => named.has(b));
 }

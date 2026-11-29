@@ -228,6 +228,9 @@ export async function getChipOrderSettings(): Promise<ChipOrderSettings> {
     pickupText: typeof v.pickupText === 'string' ? v.pickupText : d.pickupText,
     termsText: typeof v.termsText === 'string' ? v.termsText : d.termsText,
     ordersOpen: v.ordersOpen === true,
+    // A row saved before 28/11/2026 has no key: the default number. An empty
+    // string is a choice — the help line is hidden.
+    helpWhatsapp: typeof v.helpWhatsapp === 'string' ? v.helpWhatsapp : d.helpWhatsapp,
   };
 }
 
@@ -235,7 +238,9 @@ export async function getChipOrderSettings(): Promise<ChipOrderSettings> {
  *  MERGED into the stored row (jsonb ||), so keys this screen no longer edits
  *  — the old threshold rule — keep their stored values. */
 export async function updateChipOrderSettings(
-  settings: ChipOrderSettings,
+  // helpWhatsapp may be absent (a /settings tab opened before 28/11/2026):
+  // the merge keeps the stored one.
+  settings: Omit<ChipOrderSettings, 'helpWhatsapp'> & { helpWhatsapp?: string },
   updatedBy: string,
 ): Promise<ChipOrderSettings> {
   await query(

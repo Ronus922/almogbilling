@@ -22,21 +22,31 @@
 //     email is then required); unticked, the inputs come back prefilled with
 //     that row's values. The order is saved with them exactly as before
 //     (src/lib/chipOrders/contact.ts).
-//   · אישור ותשלום — the wallet buttons (Google Pay / Apple Pay, each only
-//     where the device and the account offer it) above PayPlus's hosted card
-//     fields (PayPlusCardFields).
-//   · the agreement card — "the details are correct", plus the renter
-//     commitment when a renter row exists, and the one pay button.
+//   · פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) — two
+//     tabs, "כרטיס אשראי" (PayPlus's hosted card fields in one bordered
+//     panel) and "ארנק דיגיטלי" (Google Pay / Apple Pay — only when the
+//     device and the account offer one; no wallet, no tab), then the
+//     agreement boxes ("the details are correct", plus the renter commitment
+//     when a renter row exists), the one pay button, and the WhatsApp help
+//     line of the settings (PayPlusCardFields).
 //
 // Card payment (`cardPayment`). A payment session can only be opened for an
 // order that exists, at the amount the server computed for it. So the order
 // is SAVED by itself (awaiting payment) shortly after the last change, once
-// the details are complete and valid — the agreement boxes gate the payment,
-// not the save — and saved again (the same order, by its tracking token)
-// whenever they change. After a save the card fields open for it; when the
-// saved total moves, they are opened again for the new amount (the
+// the details are complete and valid — for a renter row, with its lease, which
+// travels with that save — and saved again (the same order, by its tracking
+// token) whenever they change. After a save the card fields open for it; when
+// the saved total moves, they are opened again for the new amount (the
 // processor's frames start empty, and the page says so). Until the first
-// save the card boxes are drawn but cannot be typed into. The total and the
+// save the card boxes are drawn but cannot be typed into.
+// THE AGREEMENT BOXES GATE THE CHARGE, NOT THE CARD (28/11/2026, Ronen): the
+// resident fills the form top to bottom, the card included, and only the pay
+// button — disabled, with a line saying which box is missing — and the wallet
+// buttons wait for them. Ticking a box saves the order again (the server
+// records it, and says so — `consented`); the press saves it first when that
+// save has not happened yet, and charges only once the server confirmed. A
+// save that fails charges nothing, says why, and keeps everything typed.
+// Un-ticking disables the button and the wallets again. The total and the
 // pay button show what will be charged: the server prices every save, at the
 // price per chip of /settings NOW — once saved, its price is the one shown,
 // and when it is not the page's, the new amount is said before any charge.
@@ -44,8 +54,8 @@
 // what was not saved yet, and charges through the hosted fields — unless that
 // save changed the amount, or the fields were not open yet: then they open,
 // and the button stops there. The wallet buttons are live only when the pay
-// button would charge at once (complete, saved, agreed, nothing in flight);
-// a tap on them before that shows what is missing.
+// button would charge at once (complete, saved, the boxes recorded on the
+// server, nothing in flight); a tap on them before that shows what is missing.
 // A refused charge shows a Hebrew line and leaves everything as typed; an
 // expired session or one out of attempts is reopened from the same button.
 // The confirmation screen appears only after the SERVER says the order is
@@ -62,12 +72,15 @@ import { toPortalE164 } from '@/lib/portal/phone';
 import {
   CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, CHIP_ORDER_TEST_HEADER, LEASE_FILE_ACCEPT, formatIlsAfter, priceLine,
 } from '@/lib/chipOrders/model';
-import { leaseFileProblem } from '@/lib/chipOrders/lease';
-import { CONTACT_TEXT, contactErrors, contactFieldKey, isEmail } from '@/lib/chipOrders/contact';
+import { CONTACT_TEXT } from '@/lib/chipOrders/contact';
 import {
-  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, sdkSaysPageExpired, sdkSaysRefused,
+  missingFieldsLine, orderFieldDomId, orderFormErrors, orderGroupKey, orderedProblemKeys, serverFieldErrors,
+} from '@/lib/chipOrders/formErrors';
+import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
+import {
+  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
-import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle } from './PayPlusCardFields';
+import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle, type PayMethod } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
 import { ChipOrderConfirmation, type ConfirmedRow } from './ChipOrderConfirmation';
 
@@ -109,6 +122,9 @@ interface FormValues {
 /** The order as the server saved it last. */
 interface SavedOrder {
   trackingToken: string;
+  /** The SHORT tracking link (https://<site>/t/<code>, 29/11/2026) — shown on
+   *  the confirmation screen. Read only; never sent back to the server. */
+  trackUrl: string | null;
   orderNumber: number;
   /** What the server priced it at — what a payment session charges. */
   total: number;
@@ -122,8 +138,9 @@ interface SavedOrder {
   leases: Map<number, { file: File; key: string }>;
   /** The orderer's phone as the processor wants it (3-D Secure). */
   holderPhone: string;
-  /** The agreement boxes were ticked in that save (decision 3.5, 27/11/2026):
-   *  the server opens no payment window for the order before they are. */
+  /** The server answered that the agreement boxes stand on the order after
+   *  that save (decision 3.5, 27/11/2026; since 28/11/2026 they gate the
+   *  charge, not the window): no charge before this is true. */
   consented: boolean;
   /** The rows as saved — the confirmation's summary. */
   confirmed: ConfirmedRow[];
@@ -160,9 +177,7 @@ const AUTOSAVE_MS = 900;
 
 const APT_MAX = CHIP_ORDER_LIMITS.maxChipsPerApartment;
 const NOTE_MAX = CHIP_ORDER_LIMITS.customerNoteMax;
-/** The server's rule for a person's name (chipOrderSubmitSchema). */
-const NAME_LETTERS = /^[\p{L}\p{M}\s'׳"״.\-]+$/u;
-/** The agreement boxes: they gate the payment, not the save. */
+/** The agreement boxes: they gate the charge — not the save, not the card. */
 const BOX_KEYS = new Set(['agree', 'agreeRent']);
 
 /** Two sums are the same to the agora. */
@@ -181,43 +196,13 @@ function newRow(key: number, from?: Row): Row {
 }
 
 /** Rows without an apartment yet count as their own group. */
-const groupKey = (r: Row) => (r.apt ? `a:${r.apt}` : `r:${r.key}`);
+const groupKey = orderGroupKey;
 
-/** Every problem of the form, by field ('agree' / 'agreeRent' = the boxes). */
+/** Every problem of the form, by field ('agree' / 'agreeRent' = the boxes):
+ *  the rules and the sentences of src/lib/chipOrders/formErrors.ts (28/11/2026,
+ *  Ronen — every field says what is wrong with it). */
 function formErrors(v: FormValues, today: string): Record<string, string> {
-  const e: Record<string, string> = {};
-  const perGroup = new Map<string, number>();
-  for (const r of v.rows) perGroup.set(groupKey(r), (perGroup.get(groupKey(r)) ?? 0) + r.qty);
-  for (const r of v.rows) {
-    const name = r.name.trim();
-    if (name.split(/\s+/).filter(Boolean).length < 2) e[`name_${r.key}`] = 'נדרש שם מלא — שם פרטי ושם משפחה';
-    else if (!NAME_LETTERS.test(name)) e[`name_${r.key}`] = 'השם יכול להכיל אותיות בלבד';
-    if (!r.apt) e[`apt_${r.key}`] = 'נדרש לבחור דירה';
-    if ((perGroup.get(groupKey(r)) ?? 0) > APT_MAX) e[`qty_${r.key}`] = CHIP_ORDER_APT_LIMIT_MESSAGE;
-    if (!toPortalE164(r.phone)) e[`phone_${r.key}`] = 'נדרש מספר טלפון נייד';
-    if (r.email.trim() && !isEmail(r.email)) e[`email_${r.key}`] = 'כתובת מייל לא תקינה';
-    if (r.role === 'tenant') {
-      if (!r.file) e[`file_${r.key}`] = 'נדרש לצרף חוזה או הסכם ניהול';
-      else {
-        const p = leaseFileProblem(r.file);
-        if (p) e[`file_${r.key}`] = p;
-      }
-      if (!r.end) e[`end_${r.key}`] = 'נדרש תאריך סיום חוזה';
-      else if (r.end < today) e[`end_${r.key}`] = 'תאריך סיום החוזה כבר עבר';
-    }
-  }
-  const leaseBytes = v.rows.reduce((s, r) => s + (r.role === 'tenant' ? r.file?.size ?? 0 : 0), 0);
-  const lastRenter = [...v.rows].reverse().find((r) => r.role === 'tenant');
-  if (leaseBytes > CHIP_ORDER_LIMITS.maxLeaseBytesTotal && lastRenter) e[`file_${lastRenter.key}`] = 'כל הקבצים יחד עד 40MB בהזמנה אחת';
-  // The contact rules — on the first row's fields while they ARE its details
-  // (the row's own message, when it has one, comes first).
-  for (const [field, msg] of Object.entries(contactErrors(v, v.sameContact, v.rows[0]?.key))) e[field] ??= msg;
-  if (v.street.trim().length < 2) e.street = 'נדרשת כתובת מגורים';
-  if (v.city.trim().length < 2) e.city = 'נדרשת עיר';
-  if (!/^\d{7}$/.test(v.zip.trim())) e.zip = 'מיקוד — 7 ספרות';
-  if (!v.agree) e.agree = 'נדרש לאשר שהפרטים נכונים';
-  if (v.rows.some((r) => r.role === 'tenant') && !v.agreeRent) e.agreeRent = 'נדרש לאשר את התחייבות השוכר';
-  return e;
+  return orderFormErrors(v, today);
 }
 
 /** The "order" part of a save, as the server reads it (chipOrderSubmitSchema). */
@@ -262,33 +247,6 @@ function contentHash(v: FormValues): string {
   return `${JSON.stringify(orderBody(v))}|${v.rows.map((r) => (r.role === 'tenant' && r.file ? fileId(r.file) : 0)).join(',')}`;
 }
 
-// A refused save's problems (zod issues of the server) → the form's fields.
-const ROW_FIELD: Record<string, string> = {
-  fullName: 'name', apartment: 'apt', chipsCount: 'qty', phone: 'phone', email: 'email', leaseEndDate: 'end', leaseKey: 'file',
-};
-const TOP_FIELD: Record<string, string> = {
-  addressStreet: 'street', addressCity: 'city', addressZip: 'zip',
-};
-function issueErrors(issues: unknown, rowKeys: number[], sameContact: boolean): Record<string, string> | null {
-  if (!Array.isArray(issues)) return null;
-  const out: Record<string, string> = {};
-  for (const issue of issues) {
-    if (!issue || typeof issue !== 'object') continue;
-    const { path, message } = issue as { path?: unknown; message?: unknown };
-    if (!Array.isArray(path) || typeof message !== 'string') continue;
-    const [first, index, field] = path as unknown[];
-    if (first === 'rows' && typeof index === 'number' && typeof field === 'string' && ROW_FIELD[field] && rowKeys[index] !== undefined) {
-      out[`${ROW_FIELD[field]}_${rowKeys[index]}`] ??= message;
-    } else if (first === 'phone' || first === 'email') {
-      // The contact details: on the first row's field while they are its own.
-      out[contactFieldKey(first, sameContact, rowKeys[0])] ??= message;
-    } else if (typeof first === 'string' && TOP_FIELD[first]) {
-      out[TOP_FIELD[first]] ??= message;
-    }
-  }
-  return Object.keys(out).length > 0 ? out : null;
-}
-
 /** The answer of POST /api/public/chip-order. */
 interface SaveAnswer {
   ok?: boolean;
@@ -296,9 +254,12 @@ interface SaveAnswer {
   state?: string;
   issues?: unknown;
   trackingToken?: string;
+  trackUrl?: string;
   orderNumber?: number;
   total?: number;
   leaseKeys?: (string | null)[];
+  /** The agreement boxes stand on the order after this save. */
+  consented?: boolean;
 }
 
 // ── Icons of the reference (inline, as drawn there) ─────────────────────────
@@ -313,7 +274,10 @@ const BuildingIcon = () => <Svg><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1m4 0h1M
 const PhoneIcon = () => (
   <Svg><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92Z" /></Svg>
 );
-const ShieldIcon = () => <Svg><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></Svg>;
+const CardIcon = () => <Svg><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></Svg>;
+const WhatsAppIcon = () => (
+  <Svg size={15}><path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" /><path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" /></Svg>
+);
 const LockIcon = ({ size = 17, sw = 2 }: { size?: number; sw?: number }) => (
   <Svg size={size} sw={sw}><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></Svg>
 );
@@ -323,12 +287,13 @@ const TrashIcon = () => (
 const UploadIcon = () => <Svg size={15}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></Svg>;
 const PlusIcon = () => <Svg size={15} sw={2.4}><path d="M12 5v14M5 12h14" /></Svg>;
 
-function Err({ msg }: { msg?: string }) {
-  return msg ? <span className="cr-err">{msg}</span> : null;
+/** A field's message, under it (FieldError in the page's own skin). */
+function Err({ k, errors }: { k: string; errors: Record<string, string> }) {
+  return <FieldError fieldId={orderFieldDomId(k) ?? k} message={errors[k]} className="cr-err" />;
 }
 
 export function ChipOrderForm({
-  apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false,
+  apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false, helpWhatsappUrl = null,
 }: {
   apartments: string[];
   pricing: Pricing;
@@ -341,6 +306,9 @@ export function ChipOrderForm({
   /** "הקבלה תישלח למייל לאחר התשלום" (under the form and the confirmation) —
    *  only when a receipt really goes out by email. */
   receiptByEmail?: boolean;
+  /** "נתקעת בתשלום?" under the pay button (28/11/2026): the wa.me link of the
+   *  chip-order settings' number; null = the setting is empty, no line. */
+  helpWhatsappUrl?: string | null;
 }) {
   const testHeaders: Record<string, string> = testToken ? { [CHIP_ORDER_TEST_HEADER]: testToken } : {};
   const seq = useRef(1);
@@ -357,10 +325,16 @@ export function ChipOrderForm({
   const [agree, setAgree] = useState(false);
   const [agreeRent, setAgreeRent] = useState(false);
 
-  // What the fields show: every problem, live, once the pay button (or the
-  // wallet row) was pressed; before that only the quantity limit of the plus
-  // button and what the server refused a save for.
+  // What the fields show (28/11/2026, Ronen — every field says what is wrong
+  // with it): a field's problem once the resident LEFT that field (blur), and
+  // every problem at once after a press of the pay button, the wallet row or
+  // the "חסרים פרטים" line. Never while a field is being typed into for the
+  // first time, never on a field not reached yet; a field that shows a problem
+  // is checked again on every change, so a valid value clears it at once.
+  // Also: the quantity limit of the plus button, a chosen lease's own problem,
+  // and what the server refused a save for.
   const [attempted, setAttempted] = useState(false);
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const [qtyErrors, setQtyErrors] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<{ hash: string; errors: Record<string, string> } | null>(null);
   /** Above the pay button: what the button ran into. */
@@ -376,7 +350,7 @@ export function ChipOrderForm({
   const [saved, setSavedState] = useState<SavedOrder | null>(null);
   /** The content whose automatic save failed — not saved again by itself. */
   const [failedHash, setFailedHash] = useState<string | null>(null);
-  const [done, setDone] = useState<{ orderNumber: number; total: number; rows: ConfirmedRow[] } | null>(null);
+  const [done, setDone] = useState<{ orderNumber: number; total: number; rows: ConfirmedRow[]; trackUrl: string | null } | null>(null);
 
   // Card payment (PayPlus hosted fields + the wallet buttons)
   const cardRef = useRef<CardFieldsHandle>(null);
@@ -452,14 +426,27 @@ export function ChipOrderForm({
   );
   const errors: Record<string, string> = {
     ...chosenFileErrors,
-    ...(attempted ? problems : {}),
+    ...(attempted ? problems : Object.fromEntries(Object.entries(problems).filter(([k]) => touched.has(k)))),
     ...(refused?.hash === hash ? refused.errors : {}),
     ...qtyErrors,
   };
+  const rowKeys = rows.map((r) => r.key);
+  // The one line next to the pay button (4.4): while any DETAIL is missing,
+  // every field with a problem ("חסרים פרטים: …", the boxes included); once
+  // the details are complete and only the agreement boxes are missing, the
+  // line of 28/11/2026 that names the box. A press on it shows every problem
+  // and puts the cursor in the first one.
+  const missingLine = detailsValid ? null : missingFieldsLine(problems, rowKeys);
   // The wallet buttons charge at once, with no hook: live only when the pay
-  // button would charge at once too.
+  // button would charge at once too — the boxes recorded on the server.
   const walletsArmed = cardPayment && phase === 'ready' && !busy && !saving && !dirty && formValid
-    && saved !== null && session !== null && session.trackingToken === saved.trackingToken && session.amount === saved.total;
+    && saved !== null && saved.consented
+    && session !== null && session.trackingToken === saved.trackingToken && session.amount === saved.total;
+  // What the pay button (and the wallets) still wait for: the boxes.
+  const consentLine = consentMissingLine(agree, hasRenter, agreeRent);
+  // The payment tab (28/11/2026): on the wallet tab the wallet buttons are the
+  // payment, and the card's pay button is not shown.
+  const [payMethod, setPayMethod] = useState<PayMethod>('card');
 
   // ── The automatic save (card payment only) ───────────────────────────────
   const autoSave = cardPayment && done === null && detailsValid && dirty && !busy && !saving
@@ -521,14 +508,44 @@ export function ChipOrderForm({
     if (role === 'owner' && !rows.some((r) => r.key !== key && r.role === 'tenant')) setAgreeRent(false);
   }
 
-  /** Every problem on the screen, the first one scrolled to. */
+  /** The resident left a field: its problem (if any) shows from now on. */
+  function touch(key: string) {
+    setTouched((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+  }
+
+  /** Scrolls to the first field (in the order of the page) of `found` and
+   *  puts the cursor in it — or, for a control that cannot take it now (a
+   *  disabled minus button), just scrolls there. */
+  function goToFirst(found: Record<string, string>) {
+    const keys = orderedProblemKeys(found, valuesRef.current.rows.map((r) => r.key));
+    requestAnimationFrame(() => {
+      for (const key of keys) {
+        const id = orderFieldDomId(key);
+        const el = id ? document.getElementById(id) : null;
+        if (!el) continue;
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (!(el as HTMLButtonElement | HTMLInputElement).disabled) el.focus({ preventScroll: true });
+        return;
+      }
+      document.querySelector('.cr-skin .cr-bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }
+
+  /** Every problem on the screen, the cursor in the first one. (The
+   *  problems are read through valuesRef, not this render's `problems`: the
+   *  React Compiler lint refuses the component's hoisted save functions when
+   *  an event function holds a render-time object.) */
   function check(): boolean {
     setAttempted(true);
     if (formValid) return true;
-    requestAnimationFrame(() => {
-      document.querySelector('.cr-skin .cr-bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    });
+    goToFirst(formErrors(valuesRef.current, todayIso()));
     return false;
+  }
+
+  /** The "חסרים פרטים" line was pressed: as a press of the pay button, without the charge. */
+  function showMissing() {
+    setAttempted(true);
+    goToFirst(formErrors(valuesRef.current, todayIso()));
   }
 
   // ── Saving the order ─────────────────────────────────────────────────────
@@ -563,24 +580,20 @@ export function ChipOrderForm({
     });
     const fd = new FormData();
     fd.append('order', JSON.stringify({ ...body, rows: sentRows, ...(prev ? { trackingToken: prev.trackingToken } : {}) }));
-    // THE FILES TRAVEL ONLY WITH THE SAVE THAT CONTINUES TO PAYMENT (2.2,
-    // Ronen 27/11/2026): while the resident fills the form, a chosen lease
-    // stays in the browser — the automatic saves of the details carry none.
-    // It is sent together with the order once the agreement boxes are ticked
-    // on a complete form: the save that records them is the one the card
-    // fields open with (a payment window is opened only for an order that
-    // holds every lease — the server checks it). A file the server already
-    // holds is named by its key instead.
-    const continuing = v.agree && (!v.rows.some((r) => r.role === 'tenant') || v.agreeRent);
+    // THE FILES TRAVEL ONLY WITH THE ORDER (2.2, Ronen 27/11/2026): while
+    // the resident fills the form, a chosen lease stays in the browser. It is
+    // sent with the first save of the complete details — a save happens only
+    // then — which is the one the payment window opens with (28/11/2026: no
+    // longer waiting for the agreement boxes; the server opens no window for
+    // a renter row without its lease). A file the server already holds is
+    // named by its key instead.
     let files = 0;
-    if (continuing) {
-      v.rows.forEach((row, i) => {
-        if (row.role === 'tenant' && row.file && !('leaseKey' in sentRows[i])) {
-          fd.append(`lease_${i}`, row.file);
-          files += 1;
-        }
-      });
-    }
+    v.rows.forEach((row, i) => {
+      if (row.role === 'tenant' && row.file && !('leaseKey' in sentRows[i])) {
+        fd.append(`lease_${i}`, row.file);
+        files += 1;
+      }
+    });
 
     const fail = (message: string | null): null => {
       // The same content is not saved again by itself — the next change or press does.
@@ -589,11 +602,6 @@ export function ChipOrderForm({
         setSaveError(message);
       } else if (message) {
         setServerError(message);
-      } else {
-        // Refused on its fields: they show why.
-        requestAnimationFrame(() => {
-          document.querySelector('.cr-skin .cr-bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        });
       }
       return null;
     };
@@ -617,11 +625,12 @@ export function ChipOrderForm({
         const priced = typeof data.total === 'number' ? data.total : priceLine(chips, pricing).lineTotal;
         const order: SavedOrder = {
           trackingToken: data.trackingToken,
+          trackUrl: typeof data.trackUrl === 'string' ? data.trackUrl : null,
           orderNumber: data.orderNumber ?? 0,
           total: priced,
           unitPrice: chips > 0 ? priced / chips : pricing.unitPrice,
           hash: sentHash,
-          consented: v.agree && (!v.rows.some((r) => r.role === 'tenant') || v.agreeRent),
+          consented: data.consented === true,
           leases,
           holderPhone: cardHolderPhone(toPortalE164(v.phone)),
           confirmed: v.rows.map((r) => ({ apartment: r.apt, name: r.name.trim(), role: r.role, qty: r.qty })),
@@ -641,11 +650,16 @@ export function ChipOrderForm({
       // shows the confirmation; a test order without one was ended already.
       if (data.state === 'paid' && prev) {
         if (cardPayment) void verifyCard(prev);
-        else setDone({ orderNumber: prev.orderNumber, total: prev.total, rows: prev.confirmed });
+        else setDone({ orderNumber: prev.orderNumber, total: prev.total, rows: prev.confirmed, trackUrl: prev.trackUrl });
         return null;
       }
-      const onFields = issueErrors(data.issues, v.rows.map((r) => r.key), v.sameContact);
-      if (onFields) setRefused({ hash: sentHash, errors: onFields });
+      // A problem the server found in a FIELD shows under that field (4.5).
+      const onFields = serverFieldErrors(data.issues, v.rows.map((r) => r.key), v.sameContact, formErrors(v, todayIso()));
+      if (onFields) {
+        setRefused({ hash: sentHash, errors: onFields });
+        // Refused on its fields on a press: they show why, the cursor in the first.
+        if (trigger === 'press') goToFirst(onFields);
+      }
       return fail(onFields ? null : data.message ?? CARD_TEXT.saveFailed);
     } finally {
       setSaving(false);
@@ -691,7 +705,7 @@ export function ChipOrderForm({
     }
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
     if (!res.ok || !data.ok) throw new Error(data.message ?? 'סיום הזמנת הבדיקה נכשל');
-    setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed });
+    setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed, trackUrl: order.trackUrl });
   }
 
   // ── Card payment ─────────────────────────────────────────────────────────
@@ -713,9 +727,7 @@ export function ChipOrderForm({
   /** After an automatic save: the card fields follow the saved order — opened
    *  the first time, opened again when its total (or the order) changed. */
   async function syncSession(order: SavedOrder): Promise<void> {
-    // Before the agreement boxes are ticked the server opens no window: the
-    // fields open with the save that records them.
-    if (!order.consented) return;
+    // The agreement boxes do not gate the window (28/11/2026): only the charge.
     const p = phaseRef.current;
     if (p === 'opening') {
       reopenWanted.current = true;
@@ -804,7 +816,7 @@ export function ChipOrderForm({
         if (res.ok && data.state === 'paid') {
           cardRef.current?.close();
           setSession(null);
-          setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed });
+          setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed, trackUrl: order.trackUrl });
           return 'paid';
         }
         // Only an answer for which the server asked PayPlus changes the verdict
@@ -939,6 +951,13 @@ export function ChipOrderForm({
       setBusy(false);
     }
     if (!order || !cardPayment) return;
+    // No charge before the server confirmed the agreement boxes (28/11/2026):
+    // the save above recorded them — or, when it says otherwise, nothing is
+    // charged and everything typed stays.
+    if (!order.consented) {
+      setServerError(CARD_TEXT.consentNotRecorded);
+      return;
+    }
     // The button showed another amount than the order was saved at (the price
     // per chip changed since): nothing is charged before the new one is said.
     const moved = !sameAmount(order.total, total);
@@ -971,7 +990,7 @@ export function ChipOrderForm({
   if (done) {
     return (
       <>
-        <ChipOrderConfirmation orderNumber={done.orderNumber} rows={done.rows} total={done.total} />
+        <ChipOrderConfirmation orderNumber={done.orderNumber} rows={done.rows} total={done.total} trackUrl={done.trackUrl} />
         {receiptByEmail && <p className="cr-foot">הקבלה תישלח למייל לאחר התשלום</p>}
       </>
     );
@@ -982,7 +1001,7 @@ export function ChipOrderForm({
     : secure3d ? CARD_TEXT.secure3d
       : phase === 'opening' ? CARD_TEXT.loading
         : phase === 'verifying' ? CARD_TEXT.verifying
-          : cardNote ?? (phase === 'none' ? (saved && !saved.consented ? CARD_TEXT.consent : CARD_TEXT.idle) : null);
+          : cardNote ?? (phase === 'none' ? CARD_TEXT.idle : null);
   const buttonBusy = busy || PHASE_BUSY.includes(phase);
   const buttonText = CARD_BUTTON[phase];
 
@@ -991,7 +1010,8 @@ export function ChipOrderForm({
     <form
       className="flex flex-col gap-4"
       noValidate
-      onSubmit={(e) => { e.preventDefault(); void onPay(); }}
+      // On the wallet tab the wallet buttons pay; Enter in a field charges nothing.
+      onSubmit={(e) => { e.preventDefault(); if (payMethod !== 'wallet') void onPay(); }}
     >
       <section className="cr-intro">
         <p>דיירים יקרים,</p>
@@ -1029,39 +1049,49 @@ export function ChipOrderForm({
                     <div className="cr-fld">
                       <label htmlFor={`co-name-${r.key}`}>שם מלא <span className="cr-req">*</span></label>
                       <input id={`co-name-${r.key}`} type="text" value={r.name} placeholder="שם המזמין" autoComplete="name" maxLength={120} disabled={locked}
+                        {...fieldErrorAria(`co-name-${r.key}`, errors[`name_${r.key}`])} onBlur={() => touch(`name_${r.key}`)}
                         className={cn(errors[`name_${r.key}`] && 'cr-bad')} onChange={(e) => patchRow(r.key, { name: e.target.value })} />
-                      <Err msg={errors[`name_${r.key}`]} />
+                      <Err k={`name_${r.key}`} errors={errors} />
                     </div>
                     <div className="cr-fld">
                       <span className="cr-lbl">דירה <span className="cr-req">*</span></span>
                       <ApartmentCombo
+                        id={`co-apt-${r.key}`}
                         apartments={apartments}
                         value={r.apt}
                         onChange={(apt) => patchRow(r.key, { apt })}
                         open={openCombo === r.key}
-                        onOpenChange={(o) => setOpenCombo(o ? r.key : null)}
+                        onOpenChange={(o) => {
+                          setOpenCombo(o ? r.key : null);
+                          // Closed (picked, or left): the field was reached.
+                          if (!o) touch(`apt_${r.key}`);
+                        }}
                         disabled={locked}
                         invalid={Boolean(errors[`apt_${r.key}`])}
+                        describedBy={fieldErrorAria(`co-apt-${r.key}`, errors[`apt_${r.key}`])['aria-describedby']}
                         label={`דירה, שורה ${i + 1}`}
                       />
-                      <Err msg={errors[`apt_${r.key}`]} />
+                      <Err k={`apt_${r.key}`} errors={errors} />
                     </div>
                     <div className="cr-fld">
                       <span className="cr-lbl">כמות כרטיסים</span>
                       <div className={cn('cr-qty', errors[`qty_${r.key}`] && 'cr-bad')}>
-                        <button type="button" aria-label="פחות" disabled={locked || r.qty <= 1} onClick={() => removeChip(r)}>−</button>
+                        <button type="button" id={`co-qty-${r.key}`} aria-label="פחות" disabled={locked || r.qty <= 1} onClick={() => removeChip(r)}
+                          {...fieldErrorAria(`co-qty-${r.key}`, errors[`qty_${r.key}`], { withInvalid: false })}>−</button>
                         <b className="cr-num" aria-live="polite">{r.qty}</b>
-                        <button type="button" aria-label="יותר" disabled={locked} onClick={() => addChip(r)}>+</button>
+                        <button type="button" aria-label="יותר" disabled={locked} onClick={() => addChip(r)}
+                          {...fieldErrorAria(`co-qty-${r.key}`, errors[`qty_${r.key}`], { withInvalid: false })}>+</button>
                       </div>
-                      <Err msg={errors[`qty_${r.key}`]} />
+                      <Err k={`qty_${r.key}`} errors={errors} />
                     </div>
                   </div>
                   <div className="cr-perow">
                     <div className="cr-fld">
                       <label htmlFor={`co-phone-${r.key}`}>טלפון נייד <span className="cr-req">*</span></label>
                       <input id={`co-phone-${r.key}`} type="tel" inputMode="tel" autoComplete="tel" value={r.phone} maxLength={20} disabled={locked}
+                        {...fieldErrorAria(`co-phone-${r.key}`, errors[`phone_${r.key}`])} onBlur={() => touch(`phone_${r.key}`)}
                         className={cn('cr-num cr-ltr', errors[`phone_${r.key}`] && 'cr-bad')} onChange={(e) => patchRow(r.key, { phone: e.target.value })} />
-                      <Err msg={errors[`phone_${r.key}`]} />
+                      <Err k={`phone_${r.key}`} errors={errors} />
                     </div>
                     <div className="cr-fld">
                       {/* The first row's email is the receipt's while the contact box is ticked: required. */}
@@ -1075,8 +1105,9 @@ export function ChipOrderForm({
                         )}
                       </label>
                       <input id={`co-email-${r.key}`} type="email" inputMode="email" autoComplete="email" value={r.email} maxLength={254} disabled={locked}
+                        {...fieldErrorAria(`co-email-${r.key}`, errors[`email_${r.key}`])} onBlur={() => touch(`email_${r.key}`)}
                         className={cn('cr-num cr-ltr', errors[`email_${r.key}`] && 'cr-bad')} onChange={(e) => patchRow(r.key, { email: e.target.value })} />
-                      <Err msg={errors[`email_${r.key}`]} />
+                      <Err k={`email_${r.key}`} errors={errors} />
                     </div>
                   </div>
                   {r.role === 'tenant' && (
@@ -1089,7 +1120,8 @@ export function ChipOrderForm({
                           {/* The chosen file stays in the browser until the
                               order continues to payment; a tap picks another. */}
                           {r.file && <span className="cr-uplrep">החלפה</span>}
-                          <input type="file" accept={LEASE_FILE_ACCEPT} disabled={locked} aria-label={`חוזה, שורה ${i + 1}`}
+                          <input id={`co-file-${r.key}`} type="file" accept={LEASE_FILE_ACCEPT} disabled={locked} aria-label={`חוזה, שורה ${i + 1}`}
+                            {...fieldErrorAria(`co-file-${r.key}`, errors[`file_${r.key}`])} onBlur={() => touch(`file_${r.key}`)}
                             onChange={(e) => {
                               const next = e.target.files?.[0] ?? null;
                               // Cancelling the picker keeps the file chosen before.
@@ -1097,13 +1129,14 @@ export function ChipOrderForm({
                               e.target.value = '';
                             }} />
                         </label>
-                        <Err msg={errors[`file_${r.key}`]} />
+                        <Err k={`file_${r.key}`} errors={errors} />
                       </div>
                       <div className="cr-fld">
                         <label htmlFor={`co-end-${r.key}`}>תאריך סיום החוזה</label>
                         <input id={`co-end-${r.key}`} type="date" min={todayIso()} value={r.end} disabled={locked}
+                          {...fieldErrorAria(`co-end-${r.key}`, errors[`end_${r.key}`])} onBlur={() => touch(`end_${r.key}`)}
                           className={cn('cr-num', errors[`end_${r.key}`] && 'cr-bad')} onChange={(e) => patchRow(r.key, { end: e.target.value })} />
-                        <Err msg={errors[`end_${r.key}`]} />
+                        <Err k={`end_${r.key}`} errors={errors} />
                       </div>
                     </div>
                   )}
@@ -1159,14 +1192,16 @@ export function ChipOrderForm({
               <div className="cr-fld">
                 <label htmlFor="co-phone">טלפון נייד <span className="cr-req">*</span></label>
                 <input id="co-phone" type="tel" inputMode="tel" autoComplete="tel" required value={ownPhone} maxLength={20} disabled={locked}
+                  {...fieldErrorAria('co-phone', errors.phone)} onBlur={() => touch('phone')}
                   className={cn('cr-num cr-ltr', errors.phone && 'cr-bad')} onChange={(e) => setPhone(e.target.value)} />
-                <Err msg={errors.phone} />
+                <Err k="phone" errors={errors} />
               </div>
               <div className="cr-fld">
                 <label htmlFor="co-email">מייל <span className="cr-req">*</span></label>
                 <input id="co-email" type="email" inputMode="email" autoComplete="email" required value={ownEmail} maxLength={254} disabled={locked}
+                  {...fieldErrorAria('co-email', errors.email)} onBlur={() => touch('email')}
                   className={cn('cr-num cr-ltr', errors.email && 'cr-bad')} onChange={(e) => setEmail(e.target.value)} />
-                <Err msg={errors.email} />
+                <Err k="email" errors={errors} />
               </div>
             </div>
           )}
@@ -1174,20 +1209,23 @@ export function ChipOrderForm({
             <div className="cr-fld">
               <label htmlFor="co-street">כתובת מגורים נוכחית (רחוב ומספר בית) <span className="cr-req">*</span></label>
               <input id="co-street" type="text" required placeholder="לדוגמה: דוד אלעזר 10" autoComplete="street-address" value={street} maxLength={200} disabled={locked}
+                {...fieldErrorAria('co-street', errors.street)} onBlur={() => touch('street')}
                 className={cn(errors.street && 'cr-bad')} onChange={(e) => setStreet(e.target.value)} />
-              <Err msg={errors.street} />
+              <Err k="street" errors={errors} />
             </div>
             <div className="cr-fld">
               <label htmlFor="co-city">עיר <span className="cr-req">*</span></label>
               <input id="co-city" type="text" required placeholder="חיפה" autoComplete="address-level2" value={city} maxLength={100} disabled={locked}
+                {...fieldErrorAria('co-city', errors.city)} onBlur={() => touch('city')}
                 className={cn(errors.city && 'cr-bad')} onChange={(e) => setCity(e.target.value)} />
-              <Err msg={errors.city} />
+              <Err k="city" errors={errors} />
             </div>
             <div className="cr-fld">
               <label htmlFor="co-zip">מיקוד <span className="cr-req">*</span></label>
               <input id="co-zip" type="text" required inputMode="numeric" maxLength={7} placeholder="7 ספרות" autoComplete="postal-code" value={zip} disabled={locked}
+                {...fieldErrorAria('co-zip', errors.zip)} onBlur={() => touch('zip')}
                 className={cn('cr-num cr-ltr', errors.zip && 'cr-bad')} onChange={(e) => setZip(e.target.value.replace(/\D/g, '').slice(0, 7))} />
-              <Err msg={errors.zip} />
+              <Err k="zip" errors={errors} />
             </div>
           </div>
           <div className="cr-fld cr-notefld">
@@ -1198,17 +1236,19 @@ export function ChipOrderForm({
         </div>
       </section>
 
-      {/* אישור ותשלום — the wallet buttons and PayPlus's hosted card fields,
-          live once the order is saved. Before that (and in the test mode
-          without a PayPlus sandbox) the boxes are drawn but not typeable. */}
+      {/* פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) — the
+          two tabs (card / wallet), the card panel with PayPlus's hosted
+          fields, the agreement boxes, the pay button. The fields are live once
+          the order is saved; before that (and in the test mode without a
+          PayPlus sandbox) they are drawn but not typeable. */}
       <section className="cr-card" data-testid="chip-order-card-fields" ref={cardSection}>
         <div className="cr-chead">
-          <span className="cr-cic cr-green"><ShieldIcon /></span>
-          <div><b>אישור ותשלום</b><small>תשלום מאובטח בכרטיס אשראי</small></div>
+          <span className="cr-cic"><CardIcon /></span>
+          <div><b>פרטי תשלום</b><small>מלאו את פרטי הכרטיס כאן. אין צורך לעבור לאתר חיצוני.</small></div>
         </div>
-        <div className="cr-cbody cr-cbody-tight">
+        <div className="cr-cbody">
           {(saving || saved) && (
-            <p className="cr-ppinfo" role="status" data-testid="chip-order-saved">
+            <p className="cr-ppinfo cr-ppinfo-first" role="status" data-testid="chip-order-saved">
               {saving || !saved ? CARD_TEXT.saving : (
                 <>
                   הזמנה <span className="cr-num">{saved.orderNumber}</span> נשמרה וממתינה לתשלום — סה&quot;כ{' '}
@@ -1222,36 +1262,37 @@ export function ChipOrderForm({
             ref={cardRef}
             active={phase === 'ready' || phase === 'paying'}
             onEvent={onCardEvent}
-            wallets={{ armed: walletsArmed, onGate: onWalletGate }}
+            wallets={{ armed: walletsArmed, onGate: onWalletGate, note: consentLine, onMethod: setPayMethod }}
           />
           {cardHint && <p className="cr-pphint" role="status" data-testid="chip-order-card-hint">{cardHint}</p>}
           {secure3d && <div className="cr-3ds-backdrop" aria-hidden="true" />}
-          <div className="cr-secure">
-            <LockIcon size={14} sw={2.2} />
-            הפרטים מוצפנים ומאובטחים — העסקה מבוצעת בתקן PCI‑DSS
-          </div>
-        </div>
-      </section>
 
-      {/* Agreement + pay */}
-      <section className="cr-card">
-        <div className="cr-cbody">
           {termsText.trim() && (
             <details className="cr-terms">
               <summary>תנאי ההזמנה</summary>
               <p>{termsText}</p>
             </details>
           )}
-          <label className={cn('cr-agree', errors.agree && 'cr-bad')}>
-            <input type="checkbox" checked={agree} disabled={locked} onChange={(e) => setAgree(e.target.checked)} />
-            <span>אני מאשר שהפרטים שמסרתי הינם נכונים.</span>
-          </label>
-          {hasRenter && (
-            <label className={cn('cr-agree', errors.agreeRent && 'cr-bad')}>
-              <input type="checkbox" checked={agreeRent} disabled={locked} onChange={(e) => setAgreeRent(e.target.checked)} />
-              <span>השוכר מתחייב להחזיר את הכרטיס ולא לעשות בו שימוש לאחר סיום תקופת השכירות.</span>
+          {/* The agreement boxes — each in a bordered row of its own (28/11/2026). */}
+          <div className="cr-agrees">
+            <label className={cn('cr-agree', errors.agree && 'cr-bad')}>
+              <input id="co-agree" type="checkbox" checked={agree} disabled={locked} onChange={(e) => setAgree(e.target.checked)}
+                {...fieldErrorAria('co-agree', errors.agree)} onBlur={() => touch('agree')} />
+              <span>אני מאשר שהפרטים שמסרתי הינם נכונים.</span>
             </label>
-          )}
+            {/* Each box's sentence right under its row. */}
+            <Err k="agree" errors={errors} />
+            {hasRenter && (
+              <>
+                <label className={cn('cr-agree', errors.agreeRent && 'cr-bad')}>
+                  <input id="co-agree-rent" type="checkbox" checked={agreeRent} disabled={locked} onChange={(e) => setAgreeRent(e.target.checked)}
+                    {...fieldErrorAria('co-agree-rent', errors.agreeRent)} onBlur={() => touch('agreeRent')} />
+                  <span>השוכר מתחייב להחזיר את הכרטיס ולא לעשות בו שימוש לאחר סיום תקופת השכירות.</span>
+                </label>
+                <Err k="agreeRent" errors={errors} />
+              </>
+            )}
+          </div>
 
           {serverError && <div role="alert" className="cr-alert">{serverError}</div>}
 
@@ -1265,13 +1306,38 @@ export function ChipOrderForm({
             </div>
           )}
 
-          <button type="submit" className="cr-submit" disabled={buttonBusy || !agree || (hasRenter && !agreeRent)} data-testid="chip-order-pay">
-            {buttonBusy ? <Loader2 className="h-[17px] w-[17px] cr-spin" /> : <LockIcon />}
-            {buttonText
-              ? <span>{buttonText}</span>
-              : <span>תשלום מאובטח — <b className="cr-num">{formatIlsAfter(total)}</b></span>}
-          </button>
-          {(errors.agree || errors.agreeRent) && <p className="cr-err mt-2">{errors.agree ?? errors.agreeRent}</p>}
+          {payMethod === 'wallet' ? (
+            // The wallet buttons charge on their own click — no second button here.
+            <p className="cr-walletnote" data-testid="chip-order-wallet-mode">התשלום בארנק הדיגיטלי מתבצע בלחיצה על כפתור הארנק שלמעלה.</p>
+          ) : (
+            <>
+              <button type="submit" className="cr-submit" disabled={buttonBusy || consentLine !== null}
+                aria-describedby={missingLine || consentLine ? 'co-missing-line' : undefined} data-testid="chip-order-pay">
+                {buttonBusy ? <Loader2 className="h-[17px] w-[17px] cr-spin" /> : <LockIcon />}
+                {buttonText
+                  ? <span>{buttonText}</span>
+                  : <span>תשלום מאובטח · <b className="cr-num">{total.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b> ₪</span>}
+              </button>
+              <p className="cr-payby">הסליקה מבוצעת באמצעות חברת הסליקה PayPlus.</p>
+            </>
+          )}
+          {/* What the payment still waits for (4.4, 28/11/2026): "חסרים פרטים:
+              …" while a detail is missing, the agreement boxes' own line once
+              only they are. A press shows every problem and puts the cursor
+              in the first one. */}
+          {(missingLine || consentLine) && (
+            <button type="button" id="co-missing-line" className="cr-missing" onClick={showMissing}
+              data-testid={missingLine ? 'chip-order-missing' : 'chip-order-consent-missing'}>
+              {missingLine ?? consentLine}
+            </button>
+          )}
+          {helpWhatsappUrl && (
+            <p className="cr-help">
+              <a href={helpWhatsappUrl} target="_blank" rel="noopener noreferrer" data-testid="chip-order-help">
+                <WhatsAppIcon />נתקעת בתשלום? כתבו לנו בוואטסאפ ונעזור
+              </a>
+            </p>
+          )}
         </div>
       </section>
       {receiptByEmail && <p className="cr-foot">הקבלה תישלח למייל לאחר התשלום</p>}

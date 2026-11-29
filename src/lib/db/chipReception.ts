@@ -141,19 +141,27 @@ function storedPhone(p: string | null | undefined): string | null {
 /** A lease a save names must be one the reception itself uploaded: a key that
  *  sits on a line of an order of the public page is that order's file (it is
  *  deleted with a test order, and every open of it is logged under that
- *  order) and may not be tied to a chip from here. */
-async function assertLeasesFree(client: PoolClient, input: IssueChipsInput): Promise<void> {
+ *  order) and may not be tied to a chip from here.
+ *  One exception since 29/11/2026: the chips issued for an order carry the
+ *  order's lease (issueChipGroupsInTx copies it from the holder line), so the
+ *  renter's block of this window holds that key, and one more chip added to
+ *  the block names it again. A key that a chip of THIS apartment already
+ *  carries is therefore accepted — the same renter's same lease; nothing but
+ *  the server's own copy can put an order's key on a chip in the first place. */
+export async function assertLeasesFree(client: PoolClient, input: IssueChipsInput): Promise<void> {
   const keys = [...new Set([
     ...input.groups.map((g) => g.lease?.key),
     ...(input.updates ?? []).map((u) => u.lease?.key),
   ].filter((k): k is string => !!k))];
   if (keys.length === 0) return;
   const taken = await client.query(
-    `select 1 from public.chip_order_items where lease_file_key = any($1::text[])
-     union all
-     select 1 from public.chip_order_holders where lease_file_key = any($1::text[])
-     limit 1`,
-    [keys],
+    `select 1
+       from unnest($1::text[]) as k(key)
+      where (   exists (select 1 from public.chip_order_items i where i.lease_file_key = k.key)
+             or exists (select 1 from public.chip_order_holders h where h.lease_file_key = k.key))
+        and not exists (select 1 from public.chips c where c.lease_file_key = k.key and c.contact_id = $2::uuid)
+      limit 1`,
+    [keys, input.contact_id],
   );
   if ((taken.rowCount ?? 0) > 0) throw new ReceptionError('lease_in_use');
   // …and one whose file is still there. The rows of the named files stay

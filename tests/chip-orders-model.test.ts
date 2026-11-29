@@ -150,7 +150,7 @@ describe('assignToOrderLines — which order line a new number of the orderer\'s
 });
 
 describe('chipOrderMessage — the four messages', () => {
-  const base = { fullName: 'דנה כהן', orderNumber: 1001, apartments: ['1210'], trackUrl: 'https://x.test/chip-order/track/t' };
+  const base = { fullName: 'דנה כהן', orderNumber: 1001, apartments: ['1210'], trackUrl: 'https://x.test/t/k7m2x9pqrt' };
   const DOC = 'https://docs.example.test/d/abc';
 
   it('paid: tracking link, and the link of its Morning document when it was issued already', () => {

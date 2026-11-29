@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import type { ChipStatus, ChipType } from '@/lib/types/chips';
+import { RESIDENT_ROLE_SHORT } from '@/lib/constants/chips';
 
 // ── Icons of the reference ──────────────────────────────────────────────────
 
@@ -159,9 +160,7 @@ export function AmberNote({ children }: { children: ReactNode }) {
 
 /** The window's names of the roles. The fourth state of "אני" is "אורח" (v2
  *  reference) — the stored value stays `other`; nothing in the schema moved. */
-export const ROLE_SHORT: Record<string, string> = {
-  owner: 'בעלים', tenant: 'שוכר', operator: 'מפעיל', other: 'אורח', staff: 'צוות',
-};
+export const ROLE_SHORT: Record<string, string> = RESIDENT_ROLE_SHORT;
 
 /** The role tag: owner = brand, renter = amber, everyone else = grey. */
 export function roleTone(role: string | null): 'ci-renter' | 'ci-other' | undefined {
@@ -223,6 +222,36 @@ export function RoleSegment({ label = 'אני', options, value, onChange, disabl
             className={cn(value === o.value && 'ci-on')} disabled={disabled || (o.disabled && value !== o.value)}
             onClick={() => onChange(o.value)}>
             {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The register holds several people of the block's role (two owners, two
+ * renters): which of them the chips are for (29/11/2026). Choosing a name
+ * fills the block from that person — the window decides how; this only draws.
+ * Plain toggle buttons (aria-pressed) in a named group, on purpose NOT radios:
+ * the radios of a holder block are its role and its chip type.
+ */
+export function PersonSegment({ label, people, value, onChange, disabled }: {
+  label: string;
+  people: { id: string; name: string }[];
+  /** The person the block shows now; null when the name is somebody else's. */
+  value: string | null;
+  onChange: (id: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="ci-fld ci-personfld" data-testid="chip-registry-people">
+      <span className="ci-lbl">{label}</span>
+      <div className="ci-personseg" role="group" aria-label={label}>
+        {people.map((p) => (
+          <button key={p.id} type="button" aria-pressed={value === p.id} className={cn(value === p.id && 'ci-on')}
+            disabled={disabled} onClick={() => onChange(p.id)} data-testid="chip-registry-person">
+            {p.name}
           </button>
         ))}
       </div>

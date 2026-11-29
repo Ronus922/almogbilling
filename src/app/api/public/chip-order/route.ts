@@ -13,12 +13,14 @@ import {
 import { agorot, getCardOrderByToken } from '@/lib/db/chipOrderCard';
 import { uploadChipOrderLease, removeChipOrderLeases } from '@/lib/storage/chipOrderLeaseStorage';
 import { isLeaseError, readLease } from '@/lib/chipOrders/lease';
+import { ORDER_FIELD_TEXT } from '@/lib/chipOrders/formErrors';
 import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, needsLease } from '@/lib/chipOrders/model';
 import { chipOrdersOpen, CHIP_ORDER_PUBLIC_HEADERS as H } from '@/lib/chipOrders/server';
 import { isTestRequest } from '@/lib/chipOrders/testMode';
 import { cardConfigFor, lookupCardPayment, lookupConfigFor } from '@/lib/chipOrders/cardPayment';
 import { disablePaymentRequest } from '@/lib/payplus/client';
 import { afterOrderPaid } from '@/lib/chipOrders/notify';
+import { chipOrderTrackUrl } from '@/lib/chipOrders/trackUrl';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,18 +38,21 @@ export const dynamic = 'force-dynamic';
 // it. Without `trackingToken` this CREATES the order; with it, it REPLACES the
 // content of the order that token names — only while that order still waits
 // for payment, nothing was charged on it, and it is of the request's kind
-// (test / real). The agreement boxes gate the payment in the page, not this save.
+// (test / real). The agreement boxes gate the CHARGE in the page, not this save:
+// a save records them exactly as sent (ticked → terms_accepted_at, unticked →
+// cleared), and its answer says whether they now stand (`consented`) — the
+// page charges only after a save answered true (28/11/2026, Ronen).
 //
 // THE LEASE FILES COME WITH THE ORDER, NEVER ALONE (2.2, Ronen 27/11/2026).
 // There is no upload endpoint: a lease reaches the server only inside this
 // save, and is stored only as part of the order. The page keeps a chosen file
-// in the browser while the details are filled, and sends it with the save
-// that records the agreement boxes — the one the card fields open with. So a
-// save that does NOT record them (an automatic save of the details) may leave
-// a renter row without its lease; a save that does must hold every lease (a
-// new file, or the key of the one the server holds). A payment window — and a
-// test order's finish — is refused while any renter row of the order lacks
-// its lease (leaseMissing, payplus/session and test-finish). Every file is
+// in the browser while the details are filled, and sends it with the first
+// save of the complete details — the one the payment window opens with
+// (28/11/2026: no longer waiting for the agreement boxes). A save that records
+// the boxes must hold every lease (a new file, or the key of the one the
+// server holds). A payment window — and a test order's finish — is refused
+// while any renter row of the order lacks its lease (leaseMissing,
+// payplus/session and test-finish). Every file is
 // checked again here (type by its bytes, size, all together), the ceilings
 // below stay, and an order never paid is deleted with its files after 48
 // hours (deleteChipOrderWithLeases, the hourly purge).
@@ -75,6 +80,12 @@ const LARGE_BODY_BYTES = 512 * 1024;
 
 const err = (status: number, message: string, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ ok: false, message, ...extra }, { status, headers: H });
+/** A refusal of one field (28/11/2026): besides the message, `issues` in the
+ *  shape of the schema's own — the page shows each under its field. What is
+ *  accepted or refused does not change. */
+type FieldIssue = { path: (string | number)[]; message: string };
+const fieldErr = (status: number, message: string, issues: FieldIssue[], extra: Record<string, unknown> = {}) =>
+  err(status, message, { issues, ...extra });
 
 const tokenBucket = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 24);
 
@@ -120,7 +131,9 @@ export async function POST(req: Request) {
   const updating = o.trackingToken !== undefined;
 
   const phoneE164 = toPortalE164(o.phone);
-  if (!phoneE164 || !phoneE164.startsWith('+9725')) return err(400, 'נדרש מספר טלפון נייד ישראלי.');
+  if (!phoneE164 || !phoneE164.startsWith('+9725')) {
+    return fieldErr(400, 'נדרש מספר טלפון נייד ישראלי.', [{ path: ['phone'], message: ORDER_FIELD_TEXT.mobile }]);
+  }
 
   if (updating) {
     const orderLimit = await checkRateLimit(`chip-order:update:order:${tokenBucket(o.trackingToken!)}`, { max: 150, windowSec: 3600 });
@@ -143,17 +156,27 @@ export async function POST(req: Request) {
   for (const [i, r] of o.rows.entries()) {
     perApartment.set(r.apartment, (perApartment.get(r.apartment) ?? 0) + r.chipsCount);
     const rowPhone = toPortalE164(r.phone);
-    if (!rowPhone) return err(400, `מספר טלפון לא תקין (שורה ${i + 1}).`);
+    if (!rowPhone) return fieldErr(400, `מספר טלפון לא תקין (שורה ${i + 1}).`, [{ path: ['rows', i, 'phone'], message: ORDER_FIELD_TEXT.phone }]);
     rowPhones.push(rowPhone);
     if (needsLease(r.role)) {
-      if (!r.leaseEndDate) return err(400, `נדרש תאריך סיום חוזה (שורה ${i + 1}).`);
-      if (r.leaseEndDate < today) return err(400, `תאריך סיום החוזה כבר עבר (שורה ${i + 1}).`);
+      if (!r.leaseEndDate) {
+        return fieldErr(400, `נדרש תאריך סיום חוזה (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseEndDate'], message: ORDER_FIELD_TEXT.leaseEnd }]);
+      }
+      if (r.leaseEndDate < today) {
+        return fieldErr(400, `תאריך סיום החוזה כבר עבר (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseEndDate'], message: ORDER_FIELD_TEXT.leaseEndPast }]);
+      }
       const file = form.get(`lease_${i}`);
-      if (continuing && !(file instanceof File) && !(updating && r.leaseKey)) return err(400, `נדרש לצרף חוזה או הסכם ניהול (שורה ${i + 1}).`);
+      if (continuing && !(file instanceof File) && !(updating && r.leaseKey)) {
+        return fieldErr(400, `נדרש לצרף חוזה או הסכם ניהול (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseKey'], message: ORDER_FIELD_TEXT.lease }]);
+      }
     }
   }
-  for (const count of perApartment.values()) {
-    if (count > CHIP_ORDER_LIMITS.maxChipsPerApartment) return err(400, CHIP_ORDER_APT_LIMIT_MESSAGE);
+  for (const [apartment, count] of perApartment) {
+    if (count > CHIP_ORDER_LIMITS.maxChipsPerApartment) {
+      // Under the quantity of every row of that apartment.
+      const rows = o.rows.flatMap((r, i) => (r.apartment === apartment ? [i] : []));
+      return fieldErr(400, CHIP_ORDER_APT_LIMIT_MESSAGE, rows.map((i) => ({ path: ['rows', i, 'chipsCount'], message: CHIP_ORDER_APT_LIMIT_MESSAGE })));
+    }
   }
   const hasRenter = o.rows.some((r) => needsLease(r.role));
 
@@ -166,11 +189,15 @@ export async function POST(req: Request) {
       continue;
     }
     const read = await readLease(file);
-    if (isLeaseError(read)) return err(400, `${read.error} (שורה ${i + 1}).`);
+    if (isLeaseError(read)) return fieldErr(400, `${read.error} (שורה ${i + 1}).`, [{ path: ['rows', i, 'leaseKey'], message: read.error }]);
     leases.push(read);
   }
   const leaseBytes = leases.reduce((sum, l) => sum + (l?.bytes.byteLength ?? 0), 0);
-  if (leaseBytes > CHIP_ORDER_LIMITS.maxLeaseBytesTotal) return err(413, 'הקבצים גדולים מדי. אפשר לצרף עד 40MB בהזמנה אחת.');
+  if (leaseBytes > CHIP_ORDER_LIMITS.maxLeaseBytesTotal) {
+    // Under the last renter row that sent a file (where the page shows it too).
+    const last = leases.map((l, i) => (l ? i : -1)).filter((i) => i >= 0).pop() ?? 0;
+    return fieldErr(413, 'הקבצים גדולים מדי. אפשר לצרף עד 40MB בהזמנה אחת.', [{ path: ['rows', last, 'leaseKey'], message: ORDER_FIELD_TEXT.leaseTotal }]);
+  }
 
   const baseRows = o.rows.map((r, i) => ({
     role: r.role,
@@ -259,7 +286,7 @@ export async function POST(req: Request) {
     note: o.note ? o.note : null,
     isTest: test,
   };
-  let order: { orderNumber: number; total: number; trackingToken: string };
+  let order: { orderNumber: number; total: number; trackingToken: string; shortCode: string };
   let leaseKeys: (string | null)[];
   try {
     if (updating) {
@@ -300,9 +327,16 @@ export async function POST(req: Request) {
       orderNumber: order.orderNumber,
       total: order.total,
       trackingToken: order.trackingToken,
+      // The SHORT tracking link (29/11/2026) — what the confirmation screen
+      // shows, the same link the messages carry. Read only; the token above
+      // stays the credential of the payment step.
+      trackUrl: chipOrderTrackUrl(order.shortCode),
       // The payment step is the card (the order's environment is configured).
       cardPayment: cardConfigFor(test) !== null,
       leaseKeys,
+      // The agreement boxes stand on the order now (what this save recorded):
+      // the page charges only after an answer that says so.
+      consented: continuing,
     },
     { status: updating ? 200 : 201, headers: H },
   );

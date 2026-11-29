@@ -1,10 +1,14 @@
-// Single source of truth for DISPLAYING a chip's holder (product rule 3).
+// Single source of truth for DISPLAYING a chip's holder.
 // Client-safe (pure, no server imports) — both the UI layer and API mappers go
 // through here; nothing else may read holder_name for display.
 //
-// Registry roles (owner/tenant/operator): the LIVE contacts name wins; the
-// issuance snapshot only surfaces as "הונפק בשם: X" when the name changed.
-// Snapshot roles (other/staff): the snapshot IS the identity (no registry row).
+// 28/11/2026 (Ronen): the holder of a chip is the person NAMED ON IT — in the
+// order or in the issue window — for every role. The residents register is
+// never changed by an order (only "עדכן בכרטיס הדייר" changes it); where the
+// register names someone else for that role, the table says so quietly under
+// the name ("במרשם: X"). Until then a registry role showed the register's
+// name, so an order made as owner under another name read as the register's
+// owner (apartment 1210, order 1039).
 
 import type { ChipLeaseRef, ChipResidentRole, ChipWithHolder } from '@/lib/types/chips';
 
@@ -23,21 +27,26 @@ export function chipHolderDetails(
 }
 
 export interface ChipHolderView {
-  /** Display name — live registry name for registry roles, snapshot otherwise. */
+  /** The holder: the person named on the chip — in its order or in the issue
+   *  window (28/11/2026, Ronen). The registry's name only when the chip holds
+   *  no name of its own (a chip issued before names were kept on chips). */
   name: string;
   phone: string | null;
   role: ChipResidentRole;
-  /** false for other/staff — rendered as the "לא במרשם" badge. */
+  /** false for other/staff — the role has no registry row. */
   is_registry_linked: boolean;
-  /** Live registry name differs from the issuance snapshot → tooltip, not error. */
-  name_changed_since_issue: boolean;
-  /** The original snapshot, present only when name_changed_since_issue. */
-  issued_as_name: string | null;
+  /** The registry's name for this role of the apartment, when it differs from
+   *  the holder's — shown quietly as "במרשם: X" (no tag, no colour). Null
+   *  when they agree, and for other/staff. */
+  registry_name: string | null;
 }
 
 export function isSnapshotRole(role: ChipResidentRole): role is 'other' | 'staff' {
   return role === 'other' || role === 'staff';
 }
+
+/** Names compare without the spaces around and between words. */
+const sameName = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
 
 export function resolveChipHolder(chip: ChipWithHolder): ChipHolderView {
   const snapshot = chip.holder_name?.trim() || null;
@@ -47,20 +56,17 @@ export function resolveChipHolder(chip: ChipWithHolder): ChipHolderView {
       phone: chip.holder_phone,
       role: chip.resident_role,
       is_registry_linked: false,
-      name_changed_since_issue: false,
-      issued_as_name: null,
+      registry_name: null,
     };
   }
+  // The residents register is a separate record: an order or the issue window
+  // never changes it ("עדכן בכרטיס הדייר" does). The name on the chip wins.
   const live = chip.live_holder_name?.trim() || null;
-  const changed = live !== null && snapshot !== null && live !== snapshot;
   return {
-    // A registry row wiped since issuance falls back to the snapshot rather
-    // than showing an empty holder.
-    name: live ?? snapshot ?? '—',
-    phone: (chip.live_holder_phone?.trim() || null) ?? chip.holder_phone,
+    name: snapshot ?? live ?? '—',
+    phone: chip.holder_phone?.trim() || chip.live_holder_phone?.trim() || null,
     role: chip.resident_role,
     is_registry_linked: true,
-    name_changed_since_issue: changed,
-    issued_as_name: changed ? snapshot : null,
+    registry_name: live !== null && snapshot !== null && !sameName(live, snapshot) ? live : null,
   };
 }

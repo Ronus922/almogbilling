@@ -371,6 +371,45 @@ test.describe('chip audit 27/11/2026', () => {
       await expect(issue.getByTestId('chip-order-orderer-note')).toContainText(ordererNote);
       await expect(issue.getByTestId('chip-order-guard-note')).toHaveValue(guardNote);
       await expect(issue.getByTestId('chip-order-delivery-note')).toContainText(deliveryNote);
+      await page.keyboard.press('Escape');
+      await expect(issue).toHaveCount(0);
+
+      // After the pickup the notes stay in view (28/11/2026, Ronen): the chips
+      // tab's "הערות" column, as text with short labels — the delivery note
+      // with who handed over.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.getByRole('tab', { name: /צ׳יפים/ }).click();
+      await page.getByPlaceholder('חפש לפי מספר צ׳יפ, מספר דירה או שם דייר').fill(`AP${tag}1`);
+      const table = page.getByTestId('chips-table');
+      await expect(table.getByTestId('chips-row')).toHaveCount(1);
+      const chipRow = table.getByTestId('chips-row').first();
+      const cell = chipRow.getByTestId('chips-row-notes-cell');
+      await expect(cell).toContainText(`מזמין: ${ordererNote}`);
+      await expect(cell).toContainText(`לשומר: ${guardNote}`);
+      // One line, short labels (28/11/2026); who handed over is in the full text.
+      await expect(cell).toContainText(`מסירה: ${deliveryNote}`);
+      await cell.getByTestId('chips-row-notes').click();
+      await expect(page.getByTestId('chips-row-notes-popup').getByTestId('chips-row-notes-delivery')).toContainText(people.guard.name);
+      await page.keyboard.press('Escape');
+      // The table stays inside the screen at 1280px.
+      const box = await table.evaluate((el) => ({ scroll: el.parentElement!.scrollWidth, client: el.parentElement!.clientWidth }));
+      expect(box.scroll, `the chips table scrolls sideways at 1280px (${box.scroll} > ${box.client})`).toBeLessThanOrEqual(box.client);
+
+      // The email of the order reached the chips issued from it (28/11/2026) …
+      expect((await pool.query(`select chip_number, holder_email from public.chips where chip_number = any($1::text[]) order by chip_number`, [[`AP${tag}1`, `AP${tag}2`]])).rows)
+        .toEqual([{ chip_number: `AP${tag}1`, holder_email: 'two-apartments.e2e@example.test' }, { chip_number: `AP${tag}2`, holder_email: 'two-apartments.e2e@example.test' }]);
+      // … so the window of the chip's row shows it in the holder's block and in "פרטי המזמין".
+      await chipRow.click();
+      await expect(issue.getByTestId('chip-holder-block').first().locator('input[id^="holder-email-"]')).toHaveValue('two-apartments.e2e@example.test');
+      await expect(issue.locator('#ord-email')).toHaveValue('two-apartments.e2e@example.test');
+      await page.keyboard.press('Escape');
+      await expect(issue).toHaveCount(0);
+
+      // On a phone the notes sit inside the chip's card.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const card = page.getByTestId('chips-card').filter({ hasText: `AP${tag}1` });
+      await expect(card.getByTestId('chips-card-notes')).toContainText(`לשומר: ${guardNote}`);
+      await expect(card.getByTestId('chips-card-notes')).toContainText(`מזמין: ${ordererNote}`);
     } finally {
       if (before === null) await pool.query(`delete from public.app_settings where key = 'chip_orders_test_mode'`);
       else await pool.query(`update public.app_settings set value = $1::jsonb where key = 'chip_orders_test_mode'`, [JSON.stringify(before)]);

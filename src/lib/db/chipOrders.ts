@@ -10,9 +10,10 @@ import { writeAuditInTx } from '@/lib/db/audit';
 import { deactivateChipInTx } from '@/lib/db/chips';
 import { forgetLeaseUploads } from '@/lib/db/chipLeaseUploads';
 import { enqueueDocumentInTx, getInvoiceRowOfOrderInTx } from '@/lib/db/chipOrderDocuments';
-import { SESSION_LOOKUP_MINUTES } from '@/lib/db/chipOrderCard';
+import { CONSENT_MISSING_SQL, SESSION_LOOKUP_MINUTES } from '@/lib/db/chipOrderCard';
 import { israelDate } from '@/lib/morning/documents';
 import { chipOrderMatchStatus } from '@/lib/chipOrders/match';
+import { normalizeShortCode } from '@/lib/chipOrders/shortCode';
 import { PICKUP_ORDERER_KEY, isPickupPersonKey } from '@/lib/chipOrders/pickup';
 import {
   chipOrderDueAt,
@@ -113,6 +114,9 @@ export interface CreatedOrder {
   id: string;
   orderNumber: number;
   trackingToken: string;
+  /** The short tracking code (29/11/2026) — /t/<code>, read only. Made by the
+   *  database (the column's default); never a payment credential. */
+  shortCode: string;
   total: number;
   apartments: string[];
 }
@@ -204,13 +208,13 @@ export async function createChipOrder(input: NewOrderInput, settings: ChipOrderS
     const parts = input.addressParts ?? null;
 
     const order = (
-      await client.query<{ id: string; order_number: number }>(
+      await client.query<{ id: string; order_number: number; short_code: string }>(
         `insert into public.chip_orders
            (full_name, phone_e164, email, address, role, total, tracking_token, created_ip, is_test, phone_verified,
             address_street, address_city, address_zip, renter_terms_accepted_at, orderer_note, terms_accepted_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, case when $14::boolean then now() else null end, $15,
                  case when $16::boolean then now() else null end)
-         returning id, order_number`,
+         returning id, order_number, short_code`,
         [input.fullName, input.phoneE164, input.email, input.address, input.role, total, trackingToken, input.ip, input.isTest === true,
           input.phoneVerified === undefined ? null : input.phoneVerified, parts?.street ?? null, parts?.city ?? null, parts?.zip ?? null,
           input.renterTermsAccepted === true, cleanChipNote(input.note), input.termsAccepted === true],
@@ -222,6 +226,7 @@ export async function createChipOrder(input: NewOrderInput, settings: ChipOrderS
       id: order.id,
       orderNumber: order.order_number,
       trackingToken,
+      shortCode: order.short_code,
       total,
       apartments: priced.map((p) => p.owner.apartment),
     };
@@ -268,8 +273,8 @@ export async function updatePendingChipOrder(
   if (!/^[A-Za-z0-9_-]{32,64}$/.test(trackingToken)) throw new ChipOrderStateError('not_pending');
   return withTransaction(async (client) => {
     const o = (
-      await client.query<{ id: string; order_number: number; status: ChipOrderStatus; source: string; is_test: boolean; total: number; card_status: string | null }>(
-        `select id, order_number, status, source, is_test, total::float8 as total, card_status
+      await client.query<{ id: string; order_number: number; short_code: string; status: ChipOrderStatus; source: string; is_test: boolean; total: number; card_status: string | null }>(
+        `select id, order_number, short_code, status, source, is_test, total::float8 as total, card_status
            from public.chip_orders where tracking_token = $1 for update`,
         [trackingToken],
       )
@@ -323,6 +328,7 @@ export async function updatePendingChipOrder(
       id: o.id,
       orderNumber: o.order_number,
       trackingToken,
+      shortCode: o.short_code,
       total,
       previousTotal: o.total,
       apartments: priced.map((p) => p.owner.apartment),
@@ -425,6 +431,29 @@ export async function getChipOrderTrackView(token: string): Promise<TrackView | 
   );
 }
 
+/**
+ * The same view, by the order's SHORT CODE (29/11/2026) — what /t/<code>
+ * shows. The code opens this read-only page and nothing else: no payment
+ * route takes it. Read through normalizeShortCode — a code in capitals is the
+ * same code, and anything that is not in the shape of one finds nothing.
+ */
+export async function getChipOrderTrackViewByCode(code: string): Promise<TrackView | null> {
+  const stored = normalizeShortCode(code);
+  if (!stored) return null;
+  return queryOne<TrackView>(
+    `select id, order_number, status, due_at, reject_reason, refund_status, card_env,
+            case when is_test then null else invoice_url end as invoice_url
+       from public.chip_orders where short_code = $1`,
+    [stored],
+  );
+}
+
+/** The short tracking code of one order — for a link built outside a message. */
+export async function getChipOrderShortCode(orderId: string): Promise<string | null> {
+  const r = await queryOne<{ short_code: string }>(`select short_code from public.chip_orders where id = $1`, [orderId]);
+  return r?.short_code ?? null;
+}
+
 // ── Notifications ──────────────────────────────────────────────────────────
 
 export interface OrderForNotify {
@@ -435,6 +464,8 @@ export interface OrderForNotify {
   email: string;
   status: ChipOrderStatus;
   tracking_token: string;
+  /** The short tracking code — what the link of every message carries (29/11/2026). */
+  short_code: string;
   due_at: string | null;
   reject_reason: string | null;
   refund_status: ChipOrderRefundStatus | null;
@@ -450,7 +481,7 @@ export interface OrderForNotify {
 
 export async function getOrderForNotify(orderId: string): Promise<OrderForNotify | null> {
   return queryOne<OrderForNotify>(
-    `select o.id, o.order_number, o.full_name, o.phone_e164, o.email, o.status, o.tracking_token,
+    `select o.id, o.order_number, o.full_name, o.phone_e164, o.email, o.status, o.tracking_token, o.short_code,
             o.due_at, o.reject_reason, o.refund_status, o.invoice_url, o.total::float8 as total, o.is_test,
             o.refunded_amount::float8 as refunded_amount, o.source,
             array(select i.apartment_number from public.chip_order_items i
@@ -508,6 +539,8 @@ const ORDER_ROW_SELECT = `
             case when o.cancel_completed_at is null then o.payplus_reversal_kind end as payplus_reversal_kind,
             (o.cancel_completed_at is not null) as cancel_completed,
             o.closed_by_hand_step,
+            -- Paid by card while the agreement boxes were not recorded (28/11/2026).
+            ${CONSENT_MISSING_SQL} as consent_missing,
             -- The three notes (27/11/2026) and the card numbers of the line —
             -- what the row's note icons and the "נאסף" confirmation show.
             o.orderer_note, o.guard_note, o.delivery_note, o.delivery_note_by_name, o.delivery_note_at,
@@ -1112,6 +1145,18 @@ export async function deleteChipOrderWithLeases(
     if (keys.length > 0 && !(await removeLeases(keys))) return 'file_failed';
     // The files are gone: so are their rows in the lease registry.
     await forgetLeaseUploads(client, keys);
+    // …and the chips that were issued for this order carry the same file since
+    // 29/11/2026 (issueChipGroupsInTx copies the holder line's lease to them):
+    // a chip must not keep pointing at a file that no longer exists. The end
+    // date stays on the chip — it is a fact about the renter, not about the file.
+    if (keys.length > 0) {
+      await client.query(
+        `update public.chips
+            set lease_file_key = null, lease_file_name = null, lease_file_mime = null, lease_file_size = null, updated_at = now()
+          where lease_file_key = any($1::text[])`,
+        [keys],
+      );
+    }
     await client.query(`delete from public.chip_orders where id = $1`, [id]);
     return 'deleted';
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardFailureMessage, cardHolderPhone, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
+import { cardBrandsFrom, cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
 
 // Card payment of /chip-order — the pure part the form uses: the holder's ID
 // check, the phone 3-D Secure needs, what the customer reads when a charge is
@@ -118,8 +118,9 @@ describe('hostedFieldsCss — the style handed to the card-field frames', () => 
     expect(css).toContain('html body main #hosted-fld::placeholder{');
   });
 
-  it('matches the form\'s digit inputs: Inter 600, tabular digits, the ink and ghost colors, 14px padding', () => {
-    for (const part of ['font-family:Inter,Heebo,Arial,sans-serif', 'font-weight:600', 'font-variant-numeric:tabular-nums', 'color:#1a2233', 'padding:0 14px', 'direction:ltr', 'color:#b4bacb']) {
+  // The placeholder in --cr-soft since 28/11/2026 (stage B: readable, like the form's own fields).
+  it('matches the form\'s digit inputs: Inter 600, tabular digits, the ink and placeholder colors, 14px padding', () => {
+    for (const part of ['font-family:Inter,Heebo,Arial,sans-serif', 'font-weight:600', 'font-variant-numeric:tabular-nums', 'color:#1a2233', 'padding:0 14px', 'direction:ltr', 'color:#8a92a6']) {
       expect(css).toContain(part);
     }
   });
@@ -143,5 +144,38 @@ describe('hostedFieldsCss — the style handed to the card-field frames', () => 
     }
     expect(hostedFieldsCss('https://example.test', true, false)).not.toContain('@font-face');
     expect(hostedFieldsCss('https://example.test', true, false)).toBe(hostedFieldsCss('http://localhost:3102', true));
+  });
+});
+
+describe('consentMissingLine — what the pay button waits for (28/11/2026)', () => {
+  it('names the missing box: the one box of an owner, both or either of a renter', () => {
+    expect(consentMissingLine(false, false, false)).toBe('כדי לשלם יש לסמן את תיבת האישור.');
+    expect(consentMissingLine(false, true, false)).toBe('כדי לשלם יש לסמן את שתי תיבות האישור.');
+    expect(consentMissingLine(true, true, false)).toBe('כדי לשלם יש לסמן גם את התחייבות השוכר.');
+    expect(consentMissingLine(false, true, true)).toBe('כדי לשלם יש לסמן גם את אישור הפרטים.');
+  });
+
+  it('nothing once every box the order needs is ticked — the renter box counts only with a renter row', () => {
+    expect(consentMissingLine(true, false, false)).toBeNull();
+    expect(consentMissingLine(true, true, true)).toBeNull();
+  });
+});
+
+describe('cardBrandsFrom — the marks follow what PayPlus names for the terminal (28/11/2026)', () => {
+  const init = (names: unknown[]) => ({ data: { page_expiration_time: 30, supported_cards: names.map((n) => ({ credit_card_type_name: n })) } });
+
+  it('the live answer of 28/11: all five, in the reference\'s order', () => {
+    expect(cardBrandsFrom(init(['visa', 'mastercard', 'isracard', 'amex', 'diners']))).toEqual(['visa', 'mastercard', 'amex', 'isracard', 'diners']);
+  });
+  it('only the brands named; case and spaces do not matter; an unknown one gets no mark', () => {
+    expect(cardBrandsFrom(init([' VISA ', 'Diners', 'max', 'discover']))).toEqual(['visa', 'diners']);
+  });
+  it('no list, an empty one, or another shape → no mark at all', () => {
+    expect(cardBrandsFrom({ data: { page_expiration_time: 30 } })).toEqual([]);
+    expect(cardBrandsFrom(init([]))).toEqual([]);
+    expect(cardBrandsFrom({ data: { supported_cards: 'visa' } })).toEqual([]);
+    expect(cardBrandsFrom({ data: { supported_cards: [null, 7, { name: 'visa' }] } })).toEqual([]);
+    expect(cardBrandsFrom(null)).toEqual([]);
+    expect(cardBrandsFrom(undefined)).toEqual([]);
   });
 });

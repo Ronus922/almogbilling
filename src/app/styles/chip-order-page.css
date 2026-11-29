@@ -22,7 +22,11 @@
     --cr-brand-dark: #2c44e0;
     --cr-brand-soft: #ecefff;
     --cr-brand-ink: #243bb5;
-    --cr-field: #eef2fe;
+    /* Fields (28/11/2026, Ronen: the filled fields looked disabled): white, a
+       clear 1px border (--cr-line), the placeholder in --cr-soft. Only a field
+       that really is disabled is muted (--cr-bg fill, --cr-border). */
+    --cr-field: #fff;
+    --cr-line: #cfd5e3;
     --cr-green-soft: #e9fbf0;
     --cr-green-ink: #0c7a37;
     --cr-total: #2149ba;
@@ -87,29 +91,32 @@
     width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none;
     background: var(--cr-brand-soft); color: var(--cr-brand-ink);
   }
-  .cr-cic.cr-green { background: var(--cr-green-soft); color: var(--cr-green-ink); }
   .cr-chead b { font: 800 15.5px "Heebo", sans-serif; }
   .cr-chead small { display: block; font: 500 12px "Heebo", sans-serif; color: var(--cr-soft); margin-top: 1px; }
   .cr-cbody { padding: 18px; }
-  .cr-cbody.cr-cbody-tight { padding-top: 4px; }
 
   /* Fields */
   .cr-fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .cr-fld > label, .cr-fld > .cr-lbl { font: 600 12.5px "Heebo", sans-serif; color: var(--cr-muted); }
   .cr-req { color: var(--cr-req); }
   .cr-fld input:not([type="checkbox"]):not([type="file"]), .cr-fld textarea {
-    height: 44px; border: 1px solid transparent; border-radius: 10px; background: var(--cr-field);
+    height: 44px; border: 1px solid var(--cr-line); border-radius: 10px; background: var(--cr-field);
     padding-inline: 14px; font: 600 16px "Heebo", sans-serif; color: var(--cr-ink); width: 100%;
     transition: border-color .15s, box-shadow .15s, background .15s;
   }
   @media (min-width: 621px) { .cr-fld input:not([type="checkbox"]):not([type="file"]), .cr-fld textarea { font-size: 14px; } }
   .cr-fld textarea { height: auto; min-height: 88px; padding-block: 10px; line-height: 1.6; resize: vertical; }
-  .cr-fld input::placeholder, .cr-fld textarea::placeholder { color: var(--cr-ghost); font-weight: 500; }
+  .cr-fld input::placeholder, .cr-fld textarea::placeholder { color: var(--cr-soft); font-weight: 500; }
   .cr-fld input:focus, .cr-fld textarea:focus { outline: 0; background: #fff; border-color: var(--cr-brand); box-shadow: 0 0 0 3px var(--cr-brand-soft); }
-  .cr-fld input:disabled, .cr-fld textarea:disabled { opacity: .65; }
+  .cr-fld input:disabled, .cr-fld textarea:disabled { background: var(--cr-bg); border-color: var(--cr-border); color: var(--cr-soft); }
+  .cr-fld input:disabled::placeholder, .cr-fld textarea:disabled::placeholder { color: var(--cr-ghost); }
   .cr-fld input.cr-ltr { direction: ltr; text-align: start; }
-  /* DESIGN.md error state */
-  .cr-fld .cr-bad, .cr-fld input.cr-bad { border-color: #f87171; background: #fef2f2; }
+  /* DESIGN.md error state. As specific as the input rule above and then some
+     (28/11/2026: at `.cr-fld input.cr-bad` it lost to that rule's two :not()s,
+     and a wrong input never turned pink-red); it stays pink-red while focused. */
+  .cr-fld .cr-bad,
+  .cr-fld input.cr-bad:not([type="checkbox"]):not([type="file"]),
+  .cr-fld textarea.cr-bad { border-color: #f87171; background: #fef2f2; }
   .cr-err { font: 600 12.5px "Heebo", sans-serif; color: #dc2626; }
   /* "חובה — לשם תישלח הקבלה" beside the first row's email while the contact box is ticked. */
   .cr-lblnote { font-weight: 500; color: var(--cr-soft); }
@@ -117,17 +124,14 @@
   .cr-mainrow { display: grid; grid-template-columns: 1fr; gap: 12px; }
   .cr-segfld { max-width: 240px; margin-bottom: 14px; }
   .cr-segfld > .cr-lbl { font: 800 14.5px "Heebo", sans-serif; color: var(--cr-ink); }
-  .cr-perow, .cr-contact, .cr-rentrow, .cr-addrrow, .cr-frow, .cr-paygrid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .cr-perow, .cr-contact, .cr-rentrow, .cr-addrrow { display: grid; grid-template-columns: 1fr; gap: 12px; }
   .cr-perow { margin-top: 12px; }
   .cr-addrrow { margin-top: 12px; }
   .cr-notefld { margin-top: 12px; }
-  .cr-frow, .cr-paygrid { margin-top: 14px; }
   @media (min-width: 621px) {
     .cr-mainrow { grid-template-columns: 1.5fr 1.1fr .9fr; }
     .cr-perow, .cr-contact, .cr-rentrow { grid-template-columns: 1fr 1fr; }
     .cr-addrrow { grid-template-columns: 2fr 1fr .8fr; }
-    .cr-frow { grid-template-columns: 2fr 1fr; }
-    .cr-paygrid { grid-template-columns: 2fr 1fr 1fr; }
   }
 
   /* Price breakdown */
@@ -264,7 +268,7 @@
   .cr-secure { display: flex; align-items: center; gap: 8px; font: 600 12px "Heebo", sans-serif; color: var(--cr-soft); margin-top: 12px; }
   .cr-secure svg { color: var(--cr-green-ink); flex: none; }
 
-  .cr-terms { border: 1px solid var(--cr-border); border-radius: 12px; background: #fafbff; padding: 12px 14px; margin-bottom: 14px; }
+  .cr-terms { border: 1px solid var(--cr-border); border-radius: 12px; background: #fafbff; padding: 12px 14px; }
   .cr-terms summary { min-height: 24px; cursor: pointer; font: 700 13.5px "Heebo", sans-serif; color: var(--cr-ink); }
   .cr-terms p { margin: 8px 0 0; white-space: pre-line; font: 500 13px/1.6 "Heebo", sans-serif; color: var(--cr-muted); }
 
@@ -285,6 +289,20 @@
   .cr-submit:hover { background: var(--cr-brand-dark); }
   .cr-submit:active { transform: scale(.985); }
   .cr-submit:disabled { opacity: .45; cursor: default; box-shadow: none; }
+  /* What the pay button — and the wallet row — still waits for: the agreement
+     boxes (28/11/2026). The card is typed before them; only the charge waits. */
+  .cr-consentline { margin: 10px 0 0; text-align: center; font: 700 13px/1.5 "Heebo", sans-serif; color: var(--cr-amber-ink); }
+  /* "חסרים פרטים: …" (28/11/2026) — the one line of what the payment still
+     waits for; a press puts the cursor in the first field with a problem. */
+  .cr-missing {
+    display: block; width: 100%; min-height: 44px; margin: 10px 0 0; padding: 8px 12px; border: 0; border-radius: 10px;
+    background: transparent; text-align: center; font: 700 13px/1.5 "Heebo", sans-serif; color: var(--cr-amber-ink);
+    text-decoration: underline dotted; text-underline-offset: 4px; cursor: pointer;
+  }
+  .cr-missing:hover { background: var(--cr-amber-soft); }
+  .cr-missing:focus-visible { outline: 2px solid var(--cr-brand); outline-offset: 2px; }
+  /* The error line under a field: in the order the field reads it (a screen reader hears it with the field). */
+  .cr-fld .cr-err, .cr-agrees > .cr-err { display: block; line-height: 1.45; }
 
   /* What went wrong — above the pay button; at the top of the payment section
      for an automatic save that failed (.cr-alert-top). */
@@ -346,7 +364,7 @@
      (styled through the SDK, PayPlusCardFields.tsx). Before a payment session
      exists the box shows the placeholder text of the reference, inert. */
   .cr-hf {
-    position: relative; height: 44px; border: 1px solid transparent; border-radius: 10px; background: var(--cr-field);
+    position: relative; height: 44px; border: 1px solid var(--cr-line); border-radius: 10px; background: var(--cr-field);
     overflow: hidden; transition: border-color .15s, box-shadow .15s, background .15s;
   }
   /* .cr-hf-focus is set by PayPlusCardFields: focus inside a frame of another
@@ -354,12 +372,12 @@
   .cr-hf:focus-within, .cr-hf.cr-hf-focus { background: #fff; border-color: var(--cr-brand); box-shadow: 0 0 0 3px var(--cr-brand-soft); }
   /* The SDK marks a refused field on its frame; DESIGN.md error state on the box. */
   .cr-hf:has(.__payplus_hosted_fields_err_fld) { border-color: #f87171; background: #fef2f2; }
-  .cr-fld input.__payplus_hosted_fields_err_fld { border-color: #f87171; background: #fef2f2; }
+  .cr-fld input.__payplus_hosted_fields_err_fld:not([type="checkbox"]):not([type="file"]) { border-color: #f87171; background: #fef2f2; }
   .cr-hf .__payplus_hosted_fields_item_fld-wrapper { display: block; height: 100%; }
   .cr-hf iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
   .cr-hf span.cr-hf-ph {
     display: flex; align-items: center; height: 100%; padding-inline: 14px; direction: ltr; justify-content: flex-start;
-    font: 500 16px "Inter", "Heebo", sans-serif; color: var(--cr-ghost); white-space: nowrap; user-select: none;
+    font: 500 16px "Inter", "Heebo", sans-serif; color: var(--cr-soft); white-space: nowrap; user-select: none;
   }
   @media (min-width: 621px) { .cr-hf span.cr-hf-ph { font-size: 14px; } }
   /* The card number, laid out like the input it replaces (.cr-cardfld input,
@@ -368,16 +386,22 @@
      it was, above the box (which — unlike an input — is a positioned element). */
   .cr-cardfld .cr-hf { direction: ltr; padding-inline-start: 28px; }
   .cr-cardfld > svg { z-index: 1; }
-  .cr-ppbox[data-state="idle"] .cr-hf { opacity: .65; }
+  /* Before the payment window opens the boxes really cannot be typed into: muted like a disabled field. */
+  .cr-ppbox[data-state="idle"] .cr-hf { background: var(--cr-bg); border-color: var(--cr-border); }
+  .cr-ppbox[data-state="idle"] .cr-hf span.cr-hf-ph { color: var(--cr-ghost); }
   /* Two expiry layouts are drawn; the SDK keeps the one its payment page uses.
      Until it does, only the single MM/YY box of the reference shows. */
   .cr-hf-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; direction: ltr; }
   #pp-expiry-split-wrap:has(span.cr-hf-ph) { display: none; }
-  /* A field the payment page does not ask for is removed by the SDK. */
-  @media (min-width: 621px) {
-    .cr-pp-row1:not(:has(#pp-id-wrap)) { grid-template-columns: 1fr; }
-    .cr-pp-row2:not(:has(#pp-name-wrap)) { grid-template-columns: 1fr 1fr; }
-  }
+  /* The rows of the card panel (28/11/2026, the payment-section reference):
+     the card number; expiry + CVV (side by side on every width); the holder's
+     name + ID (side by side from 621px). A field the payment page does not
+     ask for is removed by the SDK — its partner then takes the row. */
+  .cr-pp-row1, .cr-pp-row2, .cr-pp-row3 { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 14px; }
+  .cr-pp-row2 { grid-template-columns: 1fr 1fr; }
+  @media (min-width: 621px) { .cr-pp-row3 { grid-template-columns: 1fr 1fr; } }
+  .cr-pp-row2:has(> .cr-fld:only-child), .cr-pp-row3:has(> .cr-fld:only-child) { grid-template-columns: 1fr; }
+  .cr-idhint { font: 500 12px/1.5 "Heebo", sans-serif; color: var(--cr-soft); }
   .cr-pp-recaptcha:has(iframe) { margin-top: 12px; }
   .cr-pp-recaptcha iframe.hsted-Flds--r-recaptcha-iframe--v2 { display: block; width: 304px; max-width: 100%; height: 78px; border: 0; }
   .cr-pp-recaptcha iframe.hsted-Flds--r-recaptcha-iframe--challenge { width: 100%; height: 600px; }
@@ -387,7 +411,7 @@
      Not armed (the form is not complete, saved and agreed, or a payment is
      in flight): inert, dimmed, and under a transparent button of ours that
      shows what is missing. */
-  .cr-wallets-row { position: relative; margin-top: 14px; }
+  .cr-wallets-row { position: relative; }
   .cr-wallets { display: flex; flex-direction: column; gap: 10px; transition: opacity .15s; }
   .cr-wallets > span { display: none; }
   .cr-wallets[aria-disabled="true"] { opacity: .5; }
@@ -396,9 +420,6 @@
     background: transparent; cursor: pointer;
   }
   .cr-wallet-gate:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--cr-brand-soft); }
-  /* "או תשלום בכרטיס אשראי" — a hairline on each side. */
-  .cr-walletsep { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; font: 600 12.5px "Heebo", sans-serif; color: var(--cr-soft); }
-  .cr-walletsep::before, .cr-walletsep::after { content: ""; flex: 1; height: 1px; background: var(--cr-border); }
   /* "הזמנה N נשמרה וממתינה לתשלום" (and "שומרים…" while a save runs). */
   .cr-ppinfo {
     margin: 14px 0 0; border: 1px solid #cfd7ff; background: var(--cr-brand-soft); border-radius: 12px; padding: 10px 14px;
@@ -406,6 +427,62 @@
   }
   .cr-pphint { margin: 12px 0 0; font: 600 13px/1.6 "Heebo", sans-serif; color: var(--cr-muted); }
   .cr-3ds-backdrop { position: fixed; inset: 0; z-index: 2147483000; background: rgba(16, 22, 40, .55); }
+
+  /* ── פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) ────── */
+  .cr-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .cr-ppinfo.cr-ppinfo-first { margin: 0 0 14px; }
+  /* The two tabs, radio style. Side by side when both fit (≥150px each), stacked when not. */
+  .cr-methods {
+    border: 0; margin: 0; padding: 0; min-width: 0;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px;
+  }
+  .cr-method {
+    position: relative; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 12px;
+    border: 1px solid var(--cr-line); border-radius: 14px; background: #fff; cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+  }
+  .cr-method:hover { border-color: #b9c3ff; }
+  .cr-method input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  .cr-method.cr-on { border-color: var(--cr-brand); box-shadow: 0 0 0 1px var(--cr-brand); background: #fbfcff; }
+  .cr-method:has(input:focus-visible) { box-shadow: 0 0 0 1px var(--cr-brand), 0 0 0 4px var(--cr-brand-soft); }
+  .cr-mic { display: none; width: 40px; height: 40px; border-radius: 11px; place-items: center; flex: none; background: var(--cr-bg); color: var(--cr-muted); }
+  @media (min-width: 480px) { .cr-mic { display: grid; } }
+  .cr-method.cr-on .cr-mic { background: var(--cr-brand); color: #fff; }
+  .cr-mtx { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .cr-mtx b { font: 800 14.5px "Heebo", sans-serif; color: var(--cr-ink); }
+  .cr-mtx small { font: 500 12px/1.45 "Heebo", sans-serif; color: var(--cr-soft); }
+  .cr-mdot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--cr-line); background: #fff; flex: none; }
+  .cr-method.cr-on .cr-mdot { border-color: var(--cr-brand); background: var(--cr-brand); box-shadow: inset 0 0 0 4px #fff; }
+  /* The card tab's panel: one bordered box — the green line, the fields, the line on encryption. */
+  .cr-cardpanel { border: 1px solid var(--cr-border); border-radius: 14px; background: #fcfcfe; padding: 16px; }
+  @media (min-width: 621px) { .cr-cardpanel { padding: 18px 20px; } }
+  .cr-methods + .cr-cardpanel, .cr-methods ~ .cr-walletpanel { margin-top: 14px; }
+  .cr-safe { margin: 0; display: flex; align-items: center; gap: 6px; font: 700 12.5px "Heebo", sans-serif; color: var(--cr-green-ink); }
+  .cr-safe svg { flex: none; }
+  /* The panel's head: the green line at the start, the card-brand marks at the end (28/11/2026); a narrow panel wraps the marks under it. */
+  .cr-cphead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+  .cr-brands { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+  .cr-brands li { display: grid; place-items: center; width: 44px; height: 30px; border: 1px solid var(--cr-border); border-radius: 7px; background: #fff; }
+  .cr-brands svg { display: block; }
+  .cr-cardpanel .cr-secure { margin-top: 16px; line-height: 1.6; }
+  .cr-cardpanel .cr-secure svg { align-self: flex-start; margin-top: 2px; }
+  /* The agreement boxes: each in its own bordered row (the reference's). */
+  .cr-terms { margin: 16px 0 0; }
+  .cr-agrees { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+  .cr-agrees > .cr-agree { border: 1px solid var(--cr-border); border-radius: 12px; background: #fff; padding: 13px 14px; align-items: center; }
+  .cr-agrees > .cr-agree.cr-bad { border-color: #f87171; background: #fef2f2; }
+  /* A box's sentence sits right under its row (the column's gap, less a little). */
+  .cr-agrees > .cr-err { margin-top: -4px; padding-inline: 4px; }
+  /* On the wallet tab: the wallet buttons pay — this says so where the pay button was. */
+  .cr-walletnote { margin: 0; text-align: center; font: 600 13px/1.6 "Heebo", sans-serif; color: var(--cr-muted); }
+  .cr-payby { margin: 10px 0 0; text-align: center; font: 500 12px "Heebo", sans-serif; color: var(--cr-soft); }
+  .cr-help { margin: 6px 0 0; text-align: center; }
+  .cr-help a {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding-inline: 4px;
+    font: 700 13px "Heebo", sans-serif; color: var(--cr-green-ink); text-decoration: underline; text-underline-offset: 3px;
+  }
+  .cr-help a:hover { color: #095c2a; }
+  .cr-help a svg { flex: none; }
 }
 
 /* The card issuer's 3-D Secure window. The SDK appends this frame to <body>

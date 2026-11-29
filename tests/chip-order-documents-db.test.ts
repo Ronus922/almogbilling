@@ -100,6 +100,7 @@ const { DEFAULT_CHIP_ORDER_SETTINGS } = await import('@/lib/chipOrders/model');
 const { EMPTY_RECEPTION_ORDERER } = await import('@/lib/chipOrders/reception');
 const { POST: callbackRoute } = await import('@/app/api/public/chip-order/payplus/callback/route');
 const { POST: retryRoute } = await import('@/app/api/chip-orders/[id]/documents/retry/route');
+const { recordRefund } = await import('@/lib/db/chipOrderRefund');
 
 const SETTINGS = { ...DEFAULT_CHIP_ORDER_SETTINGS, unitPrice: PRICE };
 const made = { contacts: {} as Record<string, string>, orders: [] as string[], users: [] as string[] };
@@ -186,7 +187,9 @@ const searchesOf = () => sent.filter((s) => s.path === '/documents/search');
 
 interface Made { id: string; number: number; trackingToken: string; total: number }
 async function makeOrder(opts: { isTest: boolean; chips?: number }): Promise<Made> {
+  // A web order as the form saves it before a charge: its agreement box recorded (28/11/2026).
   const o = await orders.createChipOrder({
+    termsAccepted: true,
     fullName: ORDERER, phoneE164: PHONE, email: EMAIL, address: 'הרצל 1, חיפה 3300000', role: 'owner',
     rows: [{ role: 'owner', fullName: ORDERER, apartmentNumber: APT.web, chipsCount: opts.chips ?? 3, phoneE164: PHONE, email: null, lease: null, leaseEndDate: null }],
     addressParts: { street: 'הרצל 1', city: 'חיפה', zip: '3300000' },
@@ -210,7 +213,7 @@ async function payByCard(o: Made, env: 'sandbox' | 'production'): Promise<{ tx: 
   const out = await recordCardPayment({
     env, orderNumber: o.number, transactionUid: tx, pageRequestUid: session, amount: o.total, approvalNumber: '0012345', last4: '9844',
   }, 'payplus_callback');
-  expect(out).toEqual({ kind: 'paid', orderId: o.id });
+  expect(out).toEqual({ kind: 'paid', orderId: o.id, consentMissing: false });
   return { tx, session };
 }
 
@@ -950,6 +953,125 @@ d('Morning documents of chip orders — the queue, the issuer, and every point t
     }
     // Run A reaches the row it still holds in memory …and must not send it again.
     expect(postsOf(other.ref)).toHaveLength(1);
+  });
+
+  // ── THE MORNING REQUEST, LOCKED (28/11/2026, Ronen) ─────────────────────
+  // Every field Morning receives for a paid order, EXACTLY (toEqual): the
+  // client — the person who ordered and paid, with their email, phone and
+  // address — the description, the income row (the product, quantity, unit
+  // price, VAT included), the payment and the total; for a public order, for
+  // reception orders (with an orderer, and with none — its first holder), and
+  // for the credit of each (330 + negative 400). A change to what reaches
+  // Morning has to change this test on purpose.
+  it('THE MORNING REQUEST, LOCKED: public order (the first row is the orderer), reception orders, and their credits — every field of every document, exactly', async () => {
+    const sumOf = (b: Record<string, unknown>) => (b.income as { quantity: number; price: number }[]).reduce((t, l) => t + l.quantity * l.price, 0);
+    const fixed = { lang: 'he', currency: 'ILS', signed: true, attachment: true, rounding: false };
+
+    // 1. A public order of two people in one apartment. The orderer is the
+    // FIRST row (the route stores rows[0]'s name as the order's; with "same
+    // contact details as the first row" its email and phone are the order's).
+    const pub = await orders.createChipOrder({
+      termsAccepted: true,
+      fullName: 'נועה מזמינה', phoneE164: '+972539500072', email: 'noa-orderer@example.test', address: 'דוד אלעזר 10, חיפה 3508107', role: 'owner',
+      rows: [
+        { role: 'owner', fullName: 'נועה מזמינה', apartmentNumber: APT.web, chipsCount: 2, phoneE164: '+972539500072', email: 'noa-orderer@example.test', lease: null, leaseEndDate: null },
+        { role: 'owner', fullName: 'עומר שני', apartmentNumber: APT.web, chipsCount: 1, phoneE164: '+972539500073', email: 'omer-second@example.test', lease: null, leaseEndDate: null },
+      ],
+      addressParts: { street: 'דוד אלעזר 10', city: 'חיפה', zip: '3508107' },
+      ip: '198.51.100.8', isTest: false,
+    }, SETTINGS);
+    made.orders.push(pub.id);
+    expect(pub.total).toBe(3 * PRICE);
+    await payByCard({ id: pub.id, number: pub.orderNumber, trackingToken: pub.trackingToken, total: pub.total }, 'production');
+    const [pubInvoice] = await docsOf(pub.id);
+    await processDueDocuments();
+    const pubClient = { name: 'נועה מזמינה', emails: ['noa-orderer@example.test'], phone: '0539500072', address: 'דוד אלעזר 10', city: 'חיפה', zip: '3508107', country: 'IL', add: false };
+    const pubIncome = [{ description: 'כרטיס בקרת כניסה', quantity: 3, price: PRICE, currency: 'ILS', vatType: 1 }];
+    const pubPosts = postsOf(pubInvoice!.ref);
+    expect(pubPosts).toHaveLength(1);
+    expect(pubPosts[0]!.body).toEqual({
+      ...fixed, type: 320, vatType: 0, date: israelDate(),
+      description: `כרטיסי בקרת כניסה — הזמנה ${pub.orderNumber} — דירה ${APT.web}`,
+      remarks: `מזהה: ${pubInvoice!.ref}`,
+      client: pubClient,
+      income: pubIncome,
+      payment: [{ type: 3, date: pubInvoice!.details.date, price: 3 * PRICE, currency: 'ILS', cardNum: '9844', cardType: 0, dealType: 1, numPayments: 1 }],
+    });
+    // VAT is inside the price (vatType 1 per row); the rows add up to what was charged.
+    expect(sumOf(pubPosts[0]!.body!)).toBe(pub.total);
+    const pubOriginal = (await docRow(pubInvoice!.id)).morning_docs[0]!;
+
+    // …and its credit, as "ביטול וזיכוי" ends (the refund PayPlus confirmed):
+    // the SAME client, a 330 with the income, a negative 400 with the money.
+    expect(await recordRefund(pub.id, { refundUid: `rf-${RUN}-lock`, amount: pub.total, via: 'admin', by: admin, reason: 'בדיקת נעילה' }))
+      .toMatchObject({ kind: 'recorded', full: true });
+    const pubCredit = (await docsOf(pub.id)).find((r) => r.kind === 'credit')!;
+    await processDueDocuments();
+    const pubCreditPosts = postsOf(pubCredit.ref);
+    const pubCreditCommon = {
+      ...fixed, date: israelDate(), remarks: `מזהה: ${pubCredit.ref}`, client: pubClient,
+      description: `זיכוי — כרטיסי בקרת כניסה — הזמנה ${pub.orderNumber} — דירה ${APT.web}`,
+      linkedDocumentIds: [pubOriginal.id], linkType: 'cancel',
+    };
+    expect(pubCreditPosts.map((p) => p.body)).toEqual([
+      { ...pubCreditCommon, type: 330, vatType: 0, income: pubIncome },
+      { ...pubCreditCommon, type: 400, vatType: 0, income: [], payment: [{ type: 3, date: israelDate(), price: -3 * PRICE, currency: 'ILS', cardType: 0, dealType: 1, numPayments: 1 }] },
+    ]);
+
+    // 2. A reception order whose orderer the window filled in.
+    chipSeq += 2;
+    const rec = await saveReceptionWindow(
+      { contact_id: made.contacts[APT.reception]!, groups: [{ resident_role: 'other', holder_name: 'אורח הנעילה', chip_type: 'physical', numbers: [`D${tag}${chipSeq - 1}`, `D${tag}${chipSeq}`] }] },
+      { orderer: { name: 'משה משלם', phone: '0539500074', email: 'moshe-payer@example.test', street: 'הנשיא 5', city: 'חיפה', zip: '3460000' }, payment: { method: 'cash', amount: 2 * PRICE } },
+      PRICE,
+      admin,
+    );
+    const [recInvoice] = await docsOf(rec.order!.id);
+    await processDueDocuments();
+    const recClient = { name: 'משה משלם', emails: ['moshe-payer@example.test'], phone: '0539500074', address: 'הנשיא 5', city: 'חיפה', zip: '3460000', country: 'IL', add: false };
+    const recIncome = [{ description: 'כרטיס בקרת כניסה', quantity: 2, price: PRICE, currency: 'ILS', vatType: 1 }];
+    const recPosts = postsOf(recInvoice!.ref);
+    expect(recPosts.map((p) => p.body)).toEqual([{
+      ...fixed, type: 320, vatType: 0, date: israelDate(),
+      description: `כרטיסי בקרת כניסה — הזמנה ${rec.order!.order_number} — דירה ${APT.reception}`,
+      remarks: `מזהה: ${recInvoice!.ref}`,
+      client: recClient,
+      income: recIncome,
+      payment: [{ type: 1, date: israelDate(), price: 2 * PRICE, currency: 'ILS' }],
+    }]);
+    expect(sumOf(recPosts[0]!.body!)).toBe(rec.order!.total);
+    const recOriginal = (await docRow(recInvoice!.id)).morning_docs[0]!;
+
+    await orders.cancelReceptionOrder(rec.order!.id, 'בדיקת נעילה', admin);
+    const recCredit = (await docsOf(rec.order!.id)).find((r) => r.kind === 'credit')!;
+    await processDueDocuments();
+    const recCreditCommon = {
+      ...fixed, date: israelDate(), remarks: `מזהה: ${recCredit.ref}`, client: recClient,
+      description: `זיכוי — כרטיסי בקרת כניסה — הזמנה ${rec.order!.order_number} — דירה ${APT.reception}`,
+      linkedDocumentIds: [recOriginal.id], linkType: 'cancel',
+    };
+    expect(postsOf(recCredit.ref).map((p) => p.body)).toEqual([
+      { ...recCreditCommon, type: 330, vatType: 0, income: recIncome },
+      { ...recCreditCommon, type: 400, vatType: 0, income: [], payment: [{ type: 1, date: israelDate(), price: -2 * PRICE, currency: 'ILS' }] },
+    ]);
+
+    // 3. A reception issuance with the orderer's fields left empty: the
+    // document is made out to the first chip holder — the name only.
+    chipSeq += 1;
+    const bare = await saveReceptionWindow(
+      { contact_id: made.contacts[APT.reception]!, groups: [{ resident_role: 'other', holder_name: 'רותם מחזיקה', chip_type: 'physical', numbers: [`D${tag}${chipSeq}`] }] },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      PRICE,
+      admin,
+    );
+    const [bareInvoice] = await docsOf(bare.order!.id);
+    await processDueDocuments();
+    expect(postsOf(bareInvoice!.ref).map((p) => p.body!.client)).toEqual([{ name: 'רותם מחזיקה', country: 'IL', add: false }]);
+
+    // Never the product as the client, on any document of this test.
+    const all = [...pubPosts, ...pubCreditPosts, ...recPosts, ...postsOf(recCredit.ref), ...postsOf(bareInvoice!.ref)];
+    expect(all).toHaveLength(7);
+    for (const post of all) expect((post.body!.client as { name: string }).name).not.toMatch(/כרטיס/);
   });
 
   it('no request of this file ever left for anywhere but the Morning stub', () => {

@@ -34,7 +34,7 @@ export const CHIP_DEACTIVATION_REASONS: readonly ChipDeactivationReason[] = [
   'unknown',
 ];
 
-export const CHIP_TABS: readonly ChipTab[] = ['all', 'active', 'inactive', 'app'];
+export const CHIP_TABS: readonly ChipTab[] = ['all', 'active', 'inactive', 'app', 'lease'];
 
 export const APP_PLATFORMS: readonly AppPlatform[] = ['ios', 'android', 'unknown'];
 
@@ -57,6 +57,13 @@ export const CHIP_STATUS_LABEL: Record<ChipStatus, string> = {
 // module (Ronen, 24/11/2026): a temporary chip that the guard or the
 // management issues for a guest. Display text only — the DB value, the API
 // and the whitelist above stay `other`.
+/** The short role words of the issue window and of the chips table — "סוג
+ *  מחזיק" (בעלים / שוכר / מפעיל / אורח). The stored value of a guest stays
+ *  `other`. */
+export const RESIDENT_ROLE_SHORT: Record<ChipResidentRole, string> = {
+  owner: 'בעלים', tenant: 'שוכר', operator: 'מפעיל', other: 'אורח', staff: 'צוות',
+};
+
 export const RESIDENT_ROLE_LABEL: Record<ChipResidentRole, string> = {
   owner: 'בעל דירה',
   tenant: 'שוכר',
