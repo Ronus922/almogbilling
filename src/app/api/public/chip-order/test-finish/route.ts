@@ -3,8 +3,8 @@ import { parseJsonBody } from '@/lib/http/body';
 import { chipOrderTestFinishBodySchema } from '@/lib/validation/requests';
 import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { getClientIp } from '@/lib/http/clientIp';
-import { appUrl } from '@/lib/config';
-import { markTestChipOrderPaid } from '@/lib/db/chipOrders';
+import { getChipOrderShortCode, markTestChipOrderPaid } from '@/lib/db/chipOrders';
+import { chipOrderTrackUrl } from '@/lib/chipOrders/trackUrl';
 import { CONSENT_REQUIRED, consentMissing, getCardOrderByToken, LEASE_REQUIRED, leaseMissing } from '@/lib/db/chipOrderCard';
 import { afterChipOrderPaid } from '@/lib/chipOrders/payment';
 import { isTestRequest } from '@/lib/chipOrders/testMode';
@@ -59,8 +59,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: 'הזמנת הבדיקה לא נמצאה או שכבר הושלמה.' }, { status: 409, headers: H });
   }
   after(() => afterChipOrderPaid(orderId, 'test_finish'));
+  // The short tracking link, as in every message (29/11/2026).
+  const shortCode = await getChipOrderShortCode(orderId);
   return NextResponse.json(
-    { ok: true, trackUrl: `${appUrl()}/chip-order/track/${body.data.trackingToken}` },
+    { ok: true, ...(shortCode ? { trackUrl: chipOrderTrackUrl(shortCode) } : {}) },
     { headers: H },
   );
 }

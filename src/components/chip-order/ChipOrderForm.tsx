@@ -122,6 +122,9 @@ interface FormValues {
 /** The order as the server saved it last. */
 interface SavedOrder {
   trackingToken: string;
+  /** The SHORT tracking link (https://<site>/t/<code>, 29/11/2026) — shown on
+   *  the confirmation screen. Read only; never sent back to the server. */
+  trackUrl: string | null;
   orderNumber: number;
   /** What the server priced it at — what a payment session charges. */
   total: number;
@@ -251,6 +254,7 @@ interface SaveAnswer {
   state?: string;
   issues?: unknown;
   trackingToken?: string;
+  trackUrl?: string;
   orderNumber?: number;
   total?: number;
   leaseKeys?: (string | null)[];
@@ -346,7 +350,7 @@ export function ChipOrderForm({
   const [saved, setSavedState] = useState<SavedOrder | null>(null);
   /** The content whose automatic save failed — not saved again by itself. */
   const [failedHash, setFailedHash] = useState<string | null>(null);
-  const [done, setDone] = useState<{ orderNumber: number; total: number; rows: ConfirmedRow[] } | null>(null);
+  const [done, setDone] = useState<{ orderNumber: number; total: number; rows: ConfirmedRow[]; trackUrl: string | null } | null>(null);
 
   // Card payment (PayPlus hosted fields + the wallet buttons)
   const cardRef = useRef<CardFieldsHandle>(null);
@@ -621,6 +625,7 @@ export function ChipOrderForm({
         const priced = typeof data.total === 'number' ? data.total : priceLine(chips, pricing).lineTotal;
         const order: SavedOrder = {
           trackingToken: data.trackingToken,
+          trackUrl: typeof data.trackUrl === 'string' ? data.trackUrl : null,
           orderNumber: data.orderNumber ?? 0,
           total: priced,
           unitPrice: chips > 0 ? priced / chips : pricing.unitPrice,
@@ -645,7 +650,7 @@ export function ChipOrderForm({
       // shows the confirmation; a test order without one was ended already.
       if (data.state === 'paid' && prev) {
         if (cardPayment) void verifyCard(prev);
-        else setDone({ orderNumber: prev.orderNumber, total: prev.total, rows: prev.confirmed });
+        else setDone({ orderNumber: prev.orderNumber, total: prev.total, rows: prev.confirmed, trackUrl: prev.trackUrl });
         return null;
       }
       // A problem the server found in a FIELD shows under that field (4.5).
@@ -700,7 +705,7 @@ export function ChipOrderForm({
     }
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
     if (!res.ok || !data.ok) throw new Error(data.message ?? 'סיום הזמנת הבדיקה נכשל');
-    setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed });
+    setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed, trackUrl: order.trackUrl });
   }
 
   // ── Card payment ─────────────────────────────────────────────────────────
@@ -811,7 +816,7 @@ export function ChipOrderForm({
         if (res.ok && data.state === 'paid') {
           cardRef.current?.close();
           setSession(null);
-          setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed });
+          setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed, trackUrl: order.trackUrl });
           return 'paid';
         }
         // Only an answer for which the server asked PayPlus changes the verdict
@@ -985,7 +990,7 @@ export function ChipOrderForm({
   if (done) {
     return (
       <>
-        <ChipOrderConfirmation orderNumber={done.orderNumber} rows={done.rows} total={done.total} />
+        <ChipOrderConfirmation orderNumber={done.orderNumber} rows={done.rows} total={done.total} trackUrl={done.trackUrl} />
         {receiptByEmail && <p className="cr-foot">הקבלה תישלח למייל לאחר התשלום</p>}
       </>
     );

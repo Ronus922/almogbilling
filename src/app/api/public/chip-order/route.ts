@@ -20,6 +20,7 @@ import { isTestRequest } from '@/lib/chipOrders/testMode';
 import { cardConfigFor, lookupCardPayment, lookupConfigFor } from '@/lib/chipOrders/cardPayment';
 import { disablePaymentRequest } from '@/lib/payplus/client';
 import { afterOrderPaid } from '@/lib/chipOrders/notify';
+import { chipOrderTrackUrl } from '@/lib/chipOrders/trackUrl';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -285,7 +286,7 @@ export async function POST(req: Request) {
     note: o.note ? o.note : null,
     isTest: test,
   };
-  let order: { orderNumber: number; total: number; trackingToken: string };
+  let order: { orderNumber: number; total: number; trackingToken: string; shortCode: string };
   let leaseKeys: (string | null)[];
   try {
     if (updating) {
@@ -326,6 +327,10 @@ export async function POST(req: Request) {
       orderNumber: order.orderNumber,
       total: order.total,
       trackingToken: order.trackingToken,
+      // The SHORT tracking link (29/11/2026) — what the confirmation screen
+      // shows, the same link the messages carry. Read only; the token above
+      // stays the credential of the payment step.
+      trackUrl: chipOrderTrackUrl(order.shortCode),
       // The payment step is the card (the order's environment is configured).
       cardPayment: cardConfigFor(test) !== null,
       leaseKeys,

@@ -343,7 +343,9 @@ run('check-api-auth', async () => {
     'src/lib/chipOrders/cardPayment.ts',
     'src/lib/chipOrders/cleanup.ts',
     'src/app/api/public/chip-order/route.ts',
-    'src/app/chip-order/track/[token]/page.tsx',
+    // The tracking page — one component behind /chip-order/track/<token> and
+    // the short /t/<code> (29/11/2026).
+    'src/components/chip-order/ChipOrderTrack.tsx',
     // A refund PayPlus reports before the charge's own notice was applied:
     // the order's sessions are asked first (refund.ts, applyPayPlusRefundNotice).
     'src/lib/chipOrders/refund.ts',

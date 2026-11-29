@@ -1,6 +1,5 @@
 import 'server-only';
 import { getDbPool } from '@/lib/db';
-import { appUrl } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { renderTemplate } from '@/lib/email-templates';
 import { sendWithRetry } from '@/lib/email/send';
@@ -11,6 +10,7 @@ import { e164ToChatId } from '@/lib/portal/phone';
 import { getChipOrderSettings } from '@/lib/db/appSettings';
 import { getOrderForNotify, recordChipOrderNotification } from '@/lib/db/chipOrders';
 import { chipOrderMessage, chipOrderWhatsAppText } from './messages';
+import { chipOrderTrackUrl } from './trackUrl';
 import { processDueDocuments, receiptsAreEmailed } from './documents';
 import type { ChipOrderNotifyKind } from './model';
 
@@ -26,10 +26,6 @@ import type { ChipOrderNotifyKind } from './model';
 // for a WhatsApp slot is capped so a stuck window cannot hold a request open.
 
 const WA_WAIT_CAP_MS = 5 * 60_000;
-
-export function chipOrderTrackUrl(token: string): string {
-  return `${appUrl()}/chip-order/track/${token}`;
-}
 
 export function formatDueText(iso: string | null): string | null {
   if (!iso) return null;
@@ -100,7 +96,7 @@ export async function notifyChipOrder(orderId: string, kind: ChipOrderNotifyKind
       fullName: order.full_name,
       orderNumber: order.order_number,
       apartments: order.apartments,
-      trackUrl: chipOrderTrackUrl(order.tracking_token),
+      trackUrl: chipOrderTrackUrl(order.short_code),
       dueText: formatDueText(order.due_at),
       pickupText: settings?.pickupText ?? null,
       rejectReason: order.reject_reason,

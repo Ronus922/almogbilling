@@ -463,6 +463,8 @@ d('chip orders — real card payment in production, the form without a phone cod
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       ok: true, test: true, orderNumber: first.orderNumber, total: 4 * (PRICE + 5), trackingToken: first.trackingToken,
+      // The short tracking link (29/11/2026) — the same order keeps its code.
+      trackUrl: expect.stringMatching(/\/t\/[23456789abcdefghjkmnpqrstuvwxyz]{10}$/),
       cardPayment: true, leaseKeys: [null, null], consented: true,
     });
     expect(await rowOf(first.id)).toMatchObject({ status: 'pending_payment', total: 4 * (PRICE + 5), full_name: 'יוסי חדש', orderer_note: 'הערה חדשה', internal_note: null, phone_verified: null });

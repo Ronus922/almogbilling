@@ -178,6 +178,46 @@ $$;
 
 
 --
+-- Name: chip_order_new_short_code(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.chip_order_new_short_code() RETURNS text
+    LANGUAGE plpgsql
+    AS $$
+declare
+  alphabet constant text := '23456789abcdefghjkmnpqrstuvwxyz';
+  offsets constant int[] := array[0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15];
+  code text;
+  raw bytea;
+  b int;
+  i int;
+begin
+  loop
+    code := '';
+    while length(code) < 10 loop
+      raw := uuid_send(gen_random_uuid());
+      foreach i in array offsets loop
+        b := get_byte(raw, i);
+        if b < 248 and length(code) < 10 then
+          code := code || substr(alphabet, (b % 31) + 1, 1);
+        end if;
+      end loop;
+    end loop;
+    exit when not exists (select 1 from public.chip_orders o where o.short_code = code);
+  end loop;
+  return code;
+end
+$$;
+
+
+--
+-- Name: FUNCTION chip_order_new_short_code(); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.chip_order_new_short_code() IS 'A new short tracking code of a chip order (/t/<code>): 10 characters of 23456789abcdefghjkmnpqrstuvwxyz, uniformly random, not held by any order. The default of chip_orders.short_code.';
+
+
+--
 -- Name: contact_owner_replacement_targets(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2102,6 +2142,7 @@ CREATE TABLE public.chip_orders (
     delivery_note_by_name text,
     delivery_note_at timestamp with time zone,
     terms_accepted_at timestamp with time zone,
+    short_code text DEFAULT public.chip_order_new_short_code() NOT NULL,
     CONSTRAINT chip_orders_address_check CHECK ((((source = 'reception'::text) AND (address IS NULL)) OR ((address IS NOT NULL) AND ((length(btrim(address)) >= 2) AND (length(btrim(address)) <= 300))))),
     CONSTRAINT chip_orders_address_city_check CHECK (((address_city IS NULL) OR ((length(btrim(address_city)) >= 2) AND (length(btrim(address_city)) <= 100)))),
     CONSTRAINT chip_orders_address_street_check CHECK (((address_street IS NULL) OR ((length(btrim(address_street)) >= 2) AND (length(btrim(address_street)) <= 200)))),
@@ -2143,6 +2184,7 @@ CREATE TABLE public.chip_orders (
     CONSTRAINT chip_orders_refunded_check CHECK ((((refunded_at IS NULL) = (refunded_amount IS NULL)) AND ((refunded_at IS NULL) OR COALESCE((refund_status = ANY (ARRAY['refunded'::text, 'partial'::text])), false)) AND ((refunded_by_name IS NULL) OR (refunded_at IS NOT NULL)))),
     CONSTRAINT chip_orders_reject_reason_check CHECK (((status <> 'rejected'::text) OR ((reject_reason IS NOT NULL) AND (length(btrim(reject_reason)) > 0)))),
     CONSTRAINT chip_orders_role_check CHECK (((role = ANY (ARRAY['owner'::text, 'tenant'::text, 'operator'::text])) OR ((source = 'reception'::text) AND (role = ANY (ARRAY['other'::text, 'staff'::text]))))),
+    CONSTRAINT chip_orders_short_code_format CHECK ((short_code ~ '^[23456789abcdefghjkmnpqrstuvwxyz]{10}$'::text)),
     CONSTRAINT chip_orders_source_check CHECK ((source = ANY (ARRAY['web'::text, 'reception'::text]))),
     CONSTRAINT chip_orders_status_check CHECK ((status = ANY (ARRAY['pending_payment'::text, 'paid'::text, 'approved'::text, 'ready'::text, 'collected'::text, 'rejected'::text]))),
     CONSTRAINT chip_orders_test_no_grow_check CHECK (((NOT is_test) OR ((grow_process_id IS NULL) AND (grow_transaction_id IS NULL) AND (invoice_url IS NULL)))),
@@ -2303,6 +2345,13 @@ COMMENT ON COLUMN public.chip_orders.guard_note IS 'הערה לשומר — writ
 --
 
 COMMENT ON COLUMN public.chip_orders.delivery_note IS 'הערת מסירה — written at the hand-over (the guard''s "נמסר" or the staff''s "נאסף", 27/11/2026).';
+
+
+--
+-- Name: COLUMN chip_orders.short_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chip_orders.short_code IS 'The short tracking code (29/11/2026): https://<site>/t/<short_code> opens the public tracking page, read only. 10 characters, no look-alikes, unique, made by chip_order_new_short_code() as the default. Not a payment credential — the payment routes take tracking_token only.';
 
 
 --
@@ -6508,6 +6557,13 @@ CREATE UNIQUE INDEX chip_orders_refund_tx_key ON public.chip_orders USING btree 
 
 
 --
+-- Name: chip_orders_short_code_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX chip_orders_short_code_uniq ON public.chip_orders USING btree (short_code);
+
+
+--
 -- Name: chip_orders_status_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9650,5 +9706,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261126225119'),
     ('20261127090000'),
     ('20261127130538'),
-    ('20261128174125')
+    ('20261128174125'),
+    ('20261129085000'),
+    ('20261129090000')
 ;

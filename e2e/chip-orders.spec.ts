@@ -3175,7 +3175,11 @@ test.describe.serial('test mode', () => {
     await expect(done.locator('p.cr-msg')).toHaveText([
       'הנהלת הבניין תבדוק ותאמת שהפרטים שמסרת נכונים ותואמים, ועם אישור ההזמנה תישלח אליך הודעה על מועד איסוף הכרטיסים מעמדת השומר בלובי הבניין. ניתן להגיע לאיסוף בכל יום ובכל שעה, ללא תיאום מראש.',
       'קבלת הכרטיסים מותנית בהצגת תעודה מזהה התואמת לפחות לאחד מהמוטבים בהזמנה.',
+      // The short tracking link (29/11/2026): the site, /t/ and the order's
+      // 10-character code — never the long /chip-order/track/<token> link.
+      /^מעקב אחרי ההזמנה: \S+\/t\/[23456789abcdefghjkmnpqrstuvwxyz]{10}$/,
     ]);
+    await expect(done).not.toContainText('chip-order/track');
     await expect(done).not.toContainText('ההזמנה התקבלה בהצלחה');
     await expect(done).toContainText('בודק בדיקה (בעלים)');
     await expect(done).toContainText('שרה שוכרת (שוכר)');
@@ -3242,6 +3246,12 @@ test.describe.serial('test mode', () => {
       const last = messages.at(-1)?.message ?? '';
       return last.startsWith('[בדיקה]') && last.includes('מועד היעד להכנה');
     }, { timeout: 20_000 }).toBe(true);
+    // …and its tracking link is the SHORT one (29/11/2026): /t/<the order's code>.
+    const code = (await pool.query<{ short_code: string }>(`select short_code from public.chip_orders where id = $1`, [row.id])).rows[0]!.short_code;
+    const sentNow = (await (await fetch(`${STUB}/__messages?chatId=${encodeURIComponent(chatId)}`)).json()) as { messages: { message: string }[] };
+    const paidText = sentNow.messages.at(-1)?.message ?? '';
+    expect(paidText).toMatch(new RegExp(`מעקב אחרי ההזמנה: \\S+/t/${code}(\\n|$)`));
+    expect(paidText).not.toContain('chip-order/track');
     await ctx.close();
   });
 

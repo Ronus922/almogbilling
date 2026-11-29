@@ -62,6 +62,26 @@ export async function checkRateLimit(
   return allowed ? { allowed: true, retryAfterSec: 0 } : { allowed: false, retryAfterSec: windowSec };
 }
 
+/**
+ * Is `bucket` at its limit right now — WITHOUT recording an attempt
+ * (29/11/2026, the short tracking link). For a limiter that counts FAILURES
+ * only: a request that may yet succeed asks here first, and only a failure is
+ * recorded (checkRateLimit), so a visitor's own successful requests never
+ * count against them. Read only; a failure recorded a moment later by a
+ * parallel request is seen by the next call.
+ */
+export async function isRateLimited(
+  bucket: string,
+  opts: { max: number; windowSec: number },
+): Promise<boolean> {
+  const r = await query<{ n: number }>(
+    `select count(*)::int as n from public.auth_rate_limits
+      where bucket = $1 and hit_at > now() - make_interval(secs => $2)`,
+    [bucket, opts.windowSec],
+  );
+  return (r.rows[0]?.n ?? 0) >= opts.max;
+}
+
 /** Clears a bucket's attempts — call after a SUCCESSFUL auth so a legitimate
  * user is never locked out by their own earlier failures. */
 export async function clearRateLimit(bucket: string): Promise<void> {

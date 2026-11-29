@@ -78,11 +78,14 @@ function runConfetti(): () => void {
 }
 
 export function ChipOrderConfirmation({
-  orderNumber, rows, total,
+  orderNumber, rows, total, trackUrl,
 }: {
   orderNumber: number;
   rows: ConfirmedRow[];
   total: number;
+  /** The order's SHORT tracking link (https://<site>/t/<code>, 29/11/2026) —
+   *  the same link the messages carry. Absent: the line is not drawn. */
+  trackUrl?: string | null;
 }) {
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -106,6 +109,14 @@ export function ChipOrderConfirmation({
         <p className="cr-msg">
           קבלת הכרטיסים מותנית בהצגת תעודה מזהה התואמת לפחות לאחד מהמוטבים בהזמנה.
         </p>
+        {trackUrl && /^https?:\/\//.test(trackUrl) && (
+          <p className="cr-msg" data-testid="chip-order-confirmation-track">
+            מעקב אחרי ההזמנה:{' '}
+            <a href={trackUrl} className="cr-num inline-flex min-h-11 max-w-full items-center font-semibold underline underline-offset-2 [overflow-wrap:anywhere]" data-testid="chip-order-confirmation-track-link">
+              {trackUrl.replace(/^https?:\/\//, '')}
+            </a>
+          </p>
+        )}
         <div className="cr-cfsum">
           {rows.map((r, i) => (
             <div key={i}>
