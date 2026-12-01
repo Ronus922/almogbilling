@@ -268,7 +268,7 @@ test.describe('"דיווח על תקלה" (/portal/report) — the dock on the f
 
 test.describe('overview chart & KPIs — entrance gated on scroll into view (round 4, 14/10/2026)', () => {
   test('both stay at their "before" state until the card actually scrolls on screen, then animate once', async ({ browser }) => {
-    const ctx = await owner(browser, 'e2e-owner-a1', { width: 390, height: 844 });
+    const ctx = await owner(browser, 'e2e-owner-a1', { width: 390, height: 700 });
     const page = await ctx.newPage();
     await page.goto('/portal?tab=ov');
 
@@ -276,9 +276,13 @@ test.describe('overview chart & KPIs — entrance gated on scroll into view (rou
     // row above it, which already fits) starts below the fold — exactly the
     // condition a mount-triggered animation (the bug) would have already
     // finished under, unseen. `ratio: 0.25` matches `useArmOnView`'s own
-    // threshold exactly — the chart card already peeks in at the very bottom
-    // of a 390×844 screen (a sliver under 25%), so a plain "any visibility
-    // counts" check would be too fragile here. The trend view's dots (`r`,
+    // threshold exactly. 700px tall, not 844 (01/12/2026): at 844 the chart
+    // card peeked in at the bottom, and how much depended on the latest
+    // month's NAME — "ספטמבר"/"אוקטובר" wrap a line above it (25% visible,
+    // just passing), "נובמבר"/"דצמבר"/"ינואר" do not (34%, failing). The
+    // card starts at ~766–787px, so at 700 it is fully below the fold
+    // whatever the month, with the KPI row (bottom ~626px) still on screen.
+    // The trend view's dots (`r`,
     // 0 → 3.5) are the gated element that is actually absent before `go` —
     // the line's own points render at their final position regardless (only
     // the dash-sweep reveal is cosmetic), so the dot radius, not the line, is
