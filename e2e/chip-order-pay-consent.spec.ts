@@ -95,7 +95,7 @@ async function waitForServer(): Promise<void> {
  */
 async function cardPage(
   browser: Browser,
-  opts: { phone?: boolean; wallet?: boolean; brands?: string[]; decline?: { attemptsPerWindow: number } } = {},
+  opts: { phone?: boolean; wallet?: boolean; brands?: string[]; decline?: { attemptsPerWindow: number; replies?: Record<number, unknown> } } = {},
 ) {
   const ctx = await browser.newContext({
     storageState: { cookies: [], origins: [] },
@@ -162,9 +162,12 @@ async function cardPage(
               // The card company refuses. The SDK's own text is nothing the
               // page knows (as on 02/12/2026); at PayPlus's last attempt of the
               // window the SDK fires its event first, as the real one does.
+              // The page's nth charge may get a reply of its own (e.g. a field the processor refused).
+              const n = ((w.__e2eChargeCount as number | undefined) ?? 0) + 1;
+              w.__e2eChargeCount = n;
               this.tries += 1;
               if (this.tries >= decline.attemptsPerWindow) window.dispatchEvent(new CustomEvent('pp_noAttemptedRemaining', { detail: null }));
-              cb({ success: false, message: 'e2e-sdk-reply' });
+              cb(decline.replies?.[n] ?? { success: false, message: 'e2e-sdk-reply' });
             });
           },
         };
@@ -446,7 +449,8 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
   // a new one.
   test('a card the card company refuses: the line says so (not charged, another card), and when PayPlus counts the window\'s last attempt a new window opens by itself — no attempts message, nothing typed is lost', async ({ browser }) => {
     const DECLINED = 'חברת האשראי לא אישרה את העסקה, והכרטיס לא חויב. אפשר לשלם בכרטיס אחר, או לפנות לחברת האשראי שהנפיקה את הכרטיס.';
-    const { page, sessions, charges } = await cardPage(browser, { phone: true, decline: { attemptsPerWindow: 2 } });
+    const cvvRefused = { success: false, errors: [{ field: 'cvv', fldType: 'hosted_field', message: 'cvv-is-invalid' }] };
+    const { page, sessions, charges } = await cardPage(browser, { phone: true, decline: { attemptsPerWindow: 2, replies: { 3: cvvRefused } } });
     await page.goto(`${BASE}${link}`);
     const row = await fillOwner(page, APT_DECL, phone());
     await fillAddress(page);
@@ -483,11 +487,12 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.getByRole('checkbox', { name: AGREE })).toBeChecked();
     await expect(page.locator('[data-e2e-pp="cc"]')).toHaveValue('');
 
-    // Another card in the new window: charged through it (and refused again here).
+    // Another card in the new window, its CVV refused by the processor: THIS
+    // attempt's own line — not the card company's refusal of the earlier one.
     await typeCard(page);
     await pay.click();
     await expect.poll(() => charges.length).toBe(3);
-    await expect(error).toHaveText(DECLINED);
+    await expect(error).toHaveText('שלוש הספרות בגב הכרטיס (CVV) שגויות.');
     expect(sessions).toHaveLength(2);
     await expect(page.getByTestId('chip-order-confirmation')).toHaveCount(0);
   });

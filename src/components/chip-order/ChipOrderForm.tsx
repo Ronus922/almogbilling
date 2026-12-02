@@ -80,7 +80,7 @@ import {
 } from '@/lib/chipOrders/formErrors';
 import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
 import {
-  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
+  CARD_TEXT, cardAmountChangedHint, cardFailureIsGeneral, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
 import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle, type PayMethod } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
@@ -823,8 +823,10 @@ export function ChipOrderForm({
         setCardNote(null);
         setServerError(withHelp(message));
       } else {
-        // A window renewed by itself that did not open: the button opens the next one.
-        setCardNote(opts.renewal ? CARD_TEXT.renewFailed : message);
+        // A window renewed by itself that did not open: the server's own words
+        // when it gave them (too many windows, the order closed, the previous
+        // attempt not checkable yet), and the button opens the next one.
+        setCardNote(opts.renewal ? (message === CARD_TEXT.openFailed || message === CARD_TEXT.sdkFailed ? CARD_TEXT.renewFailed : `${message} ${CARD_TEXT.renewFailed}`) : message);
       }
     } finally {
       if (reopenWanted.current) {
@@ -867,12 +869,15 @@ export function ChipOrderForm({
     return { verdict: charged, declined };
   }
 
-  /** The line for an attempt that did not go through: the 3-D Secure window
-   *  was part of it → that; PayPlus reports the card company refused it →
-   *  that (with "not charged" — PayPlus said so); otherwise what the SDK said. */
-  function refusalLine(reply: unknown, via: 'card' | 'wallet', declined: boolean): string {
+  /** The line for an attempt that did not go through. A specific line of the
+   *  SDK (a field, a code of ours) first — it is about THIS attempt. Else
+   *  PayPlus's report that the card company refused (with "not charged" only
+   *  when that same answer ruled a charge out); else the 3-D Secure window,
+   *  when it was part of the attempt; else the general line. */
+  function refusalLine(reply: unknown, via: 'card' | 'wallet', asked: { verdict: 'no' | 'unknown'; declined: boolean }): string {
+    if (!cardFailureIsGeneral(reply, via)) return cardFailureMessage(reply, via);
+    if (asked.declined) return asked.verdict === 'no' ? CARD_TEXT.declined : CARD_TEXT.declinedUnconfirmed;
     if (secure3dSeen.current) return CARD_TEXT.secure3dFailed;
-    if (declined) return CARD_TEXT.declined;
     return cardFailureMessage(reply, via);
   }
 
@@ -915,7 +920,7 @@ export function ChipOrderForm({
     if (answer.verdict === 'paid') return;
     if (answer.verdict === 'no') {
       // PayPlus ruled a charge out. Why the attempt failed, when it is known.
-      const why = secure3dSeen.current ? CARD_TEXT.secure3dFailed : answer.declined ? CARD_TEXT.declined : null;
+      const why = answer.declined ? CARD_TEXT.declined : secure3dSeen.current ? CARD_TEXT.secure3dFailed : null;
       if (why) setServerError(why);
       // The SDK never answered: that session is unusable (disabled or expired
       // at PayPlus without its event) — a new one, never the dead one again.
@@ -954,7 +959,7 @@ export function ChipOrderForm({
     const asked = await askPaid(order, 1);
     if (asked.verdict === 'paid') return;
     // Everything typed stays; the order goes on waiting for payment.
-    setServerError(refusalLine(reply, via, asked.declined));
+    setServerError(refusalLine(reply, via, { verdict: asked.verdict, declined: asked.declined }));
     if (cardDead.current || !sessionRef.current) {
       // Out of attempts (PayPlus's count) or expired meanwhile: not the
       // resident's problem — a new window, with the refusal still said above.
@@ -985,6 +990,8 @@ export function ChipOrderForm({
       setSecure3d(e.open);
       if (e.open && phaseRef.current === 'paying') secure3dSeen.current = true;
     } else if (e.type === 'dead') {
+      // The window being replaced died while the new one opens: not the new one's.
+      if (phaseRef.current === 'opening') return;
       cardDead.current = e.why;
       // A charge in flight ends with its own result (settle renews the window
       // then). An idle window is renewed now, without the attempts or expiry

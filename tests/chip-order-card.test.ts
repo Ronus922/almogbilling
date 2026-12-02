@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardBrandsFrom, cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
+import { cardBrandsFrom, cardFailureIsGeneral, cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
 
 // Card payment of /chip-order — the pure part the form uses: the holder's ID
 // check, the phone 3-D Secure needs, what the customer reads when a charge is
@@ -50,6 +50,15 @@ describe('cardFailureMessage — always Hebrew, never the raw text', () => {
       expect(text).toMatch(HEBREW);
       expect(text).not.toContain('zz-unknown-code-17');
     }
+  });
+});
+
+describe('cardFailureIsGeneral — the page knows nothing specific about the reply (02/12/2026)', () => {
+  it('a reply the page cannot read is general; a field or a code of ours is not', () => {
+    for (const reply of [{ success: false }, { success: false, message: 'e2e-sdk-reply' }, null, {}]) expect(cardFailureIsGeneral(reply)).toBe(true);
+    expect(cardFailureIsGeneral({ success: false, errors: [{ field: 'cvv', message: 'cvv-is-invalid' }] })).toBe(false);
+    expect(cardFailureIsGeneral({ success: false, message: 'credit-card-number-is-invalid' })).toBe(false);
+    expect(cardFailureIsGeneral({ success: false, data: { status_description: 'Transaction declined by issuer' } })).toBe(false);
   });
 });
 
