@@ -41,6 +41,7 @@ const APT_NOL = `993${tag}3`;
 const APT_FAIL = `993${tag}4`;
 const APT_TAB = `993${tag}5`;
 const APT_PANEL = `993${tag}6`;
+const APT_DECL = `993${tag}7`;
 const PDF = Buffer.from('%PDF-1.4\n% e2e lease\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n');
 const AGREE = /הפרטים שמסרתי הינם נכונים/;
 const AGREE_RENT = /השוכר מתחייב להחזיר את הכרטיס/;
@@ -92,7 +93,10 @@ async function waitForServer(): Promise<void> {
  * fake SDK and the two stand-in routes. Its own X-Real-IP keeps this file's
  * saves in a rate-limit bucket of their own.
  */
-async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: boolean; brands?: string[] } = {}) {
+async function cardPage(
+  browser: Browser,
+  opts: { phone?: boolean; wallet?: boolean; brands?: string[]; decline?: { attemptsPerWindow: number } } = {},
+) {
   const ctx = await browser.newContext({
     storageState: { cookies: [], origins: [] },
     viewport: opts.phone ? { width: 390, height: 844 } : { width: 1280, height: 900 },
@@ -109,11 +113,13 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
     const s = lastToken ? await orderState(lastToken) : null;
     charges.push({ token: lastToken, terms: s?.terms ?? false, renterOk: s?.renter_ok ?? false, at: Date.now() });
   });
-  await page.addInitScript(({ wallet, brands }) => {
+  await page.addInitScript(({ wallet, brands, decline }) => {
     type Cb = (d: unknown) => void;
     const w = window as unknown as Record<string, unknown>;
     class FakeHostedFields {
       private init: Cb[] = [];
+      /** Refused attempts of this window (PayPlus counts them per payment page request). */
+      private tries = 0;
       private wallets: [string, string][] = [];
       SetMainFields() { return this; }
       AddField() { return this; }
@@ -151,14 +157,22 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
       SubmitPayment() {
         return {
           then: (cb: Cb) => {
-            void (w.__e2eCharge as () => Promise<void>)().then(() => cb({ success: true, data: { status: 'approved' } }));
+            void (w.__e2eCharge as () => Promise<void>)().then(() => {
+              if (!decline) return cb({ success: true, data: { status: 'approved' } });
+              // The card company refuses. The SDK's own text is nothing the
+              // page knows (as on 02/12/2026); at PayPlus's last attempt of the
+              // window the SDK fires its event first, as the real one does.
+              this.tries += 1;
+              if (this.tries >= decline.attemptsPerWindow) window.dispatchEvent(new CustomEvent('pp_noAttemptedRemaining', { detail: null }));
+              cb({ success: false, message: 'e2e-sdk-reply' });
+            });
           },
         };
       }
       GetRemainingAttempts() { return 3; }
     }
     w.PayPlusHostedFieldsDom = FakeHostedFields;
-  }, { wallet: opts.wallet ?? false, brands: opts.brands ?? null });
+  }, { wallet: opts.wallet ?? false, brands: opts.brands ?? null, decline: opts.decline ?? null });
 
   await page.route('**/api/public/chip-order/payplus/session', async (route: Route) => {
     const { trackingToken } = JSON.parse(route.request().postData() ?? '{}') as { trackingToken?: string };
@@ -173,7 +187,11 @@ async function cardPage(browser: Browser, opts: { phone?: boolean; wallet?: bool
       },
     });
   });
-  await page.route('**/api/public/chip-order/payplus/status', (route) => route.fulfill({ json: { ok: true, state: 'paid' } }));
+  // Asked only after a charge: paid — or, for a card the card company refuses,
+  // what our server answers then (PayPlus reported the attempt refused).
+  await page.route('**/api/public/chip-order/payplus/status', (route) => route.fulfill({
+    json: opts.decline ? { ok: true, state: 'failed', charged: 'no', looked: true } : { ok: true, state: 'paid' },
+  }));
   page.on('response', async (r) => {
     if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/public/chip-order') return;
     const body = r.request().postDataBuffer()?.toString('latin1') ?? '';
@@ -222,7 +240,7 @@ const phone = () => `0539${String(Date.now()).slice(-6)}`;
 
 test.describe.serial('/chip-order: the card before the agreement boxes', () => {
   test.beforeAll(async () => {
-    for (const apt of [APT_OWN, APT_REN, APT_NOL, APT_FAIL, APT_TAB, APT_PANEL]) {
+    for (const apt of [APT_OWN, APT_REN, APT_NOL, APT_FAIL, APT_TAB, APT_PANEL, APT_DECL]) {
       const c = await pool.query<{ id: string }>(`insert into public.contacts (apartment_number) values ($1) returning id`, [apt]);
       made.contacts.push(c.rows[0]!.id);
     }
@@ -419,6 +437,59 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await expect(page.getByTestId('chip-order-confirmation')).toBeVisible();
     expect(charges).toHaveLength(1);
     expect(charges[0]!.terms).toBe(true);
+  });
+
+  // 02/12/2026 (live, residents): cards the card company refused got the
+  // general "check the card details" line — our server KNEW PayPlus had
+  // reported a refusal and the page ignored it — and after PayPlus's last
+  // attempt of the window, "מספר ניסיונות התשלום הסתיים" and a button to open
+  // a new one.
+  test('a card the card company refuses: the line says so (not charged, another card), and when PayPlus counts the window\'s last attempt a new window opens by itself — no attempts message, nothing typed is lost', async ({ browser }) => {
+    const DECLINED = 'חברת האשראי לא אישרה את העסקה, והכרטיס לא חויב. אפשר לשלם בכרטיס אחר, או לפנות לחברת האשראי שהנפיקה את הכרטיס.';
+    const { page, sessions, charges } = await cardPage(browser, { phone: true, decline: { attemptsPerWindow: 2 } });
+    await page.goto(`${BASE}${link}`);
+    const row = await fillOwner(page, APT_DECL, phone());
+    await fillAddress(page);
+    await typeCard(page);
+    await page.getByRole('checkbox', { name: AGREE }).check();
+    await expect.poll(async () => (await orderState(sessions[0]!.token))?.terms).toBe(true);
+    const pay = page.getByTestId('chip-order-pay');
+    const error = page.getByTestId('chip-order-pay-error');
+
+    // The first refusal: the card company's line; the same window, the card as typed.
+    await pay.click();
+    await expect(error).toHaveText(DECLINED);
+    expect(charges).toHaveLength(1);
+    expect(sessions).toHaveLength(1);
+    await expect(pay).toBeEnabled();
+    await expect(page.locator('[data-e2e-pp="cc"]')).toHaveValue('4580458045804580');
+
+    // The window's last attempt: PayPlus is out of attempts for it — a new
+    // window opens by itself, the refusal is still said, no attempts message.
+    await pay.click();
+    await expect.poll(() => sessions.length).toBe(2);
+    expect(charges).toHaveLength(2);
+    await expect(error).toHaveText(DECLINED);
+    await expect(page.getByTestId('chip-order-card-hosted')).toHaveAttribute('data-state', 'active');
+    await expect(page.getByTestId('chip-order-card-hint')).toHaveText('שדות הכרטיס נפתחו מחדש — יש להזין שוב את פרטי הכרטיס.');
+    await expect(page.getByText('מספר ניסיונות התשלום הסתיים')).toHaveCount(0);
+    await expect(pay).toBeEnabled();
+    await expect(pay).not.toContainText('פתיחת חלון תשלום חדש');
+    // Nothing typed outside the processor's frames is lost; its frames start empty.
+    await expect(row.getByLabel('שם מלא')).toHaveValue('בודק תשלום');
+    await expect(page.locator('#co-street')).toHaveValue('רחוב הבדיקה 5');
+    await expect(page.locator('#pp-name')).toHaveValue('בודק תשלום');
+    await expect(page.locator('#pp-id')).toHaveValue(VALID_ID);
+    await expect(page.getByRole('checkbox', { name: AGREE })).toBeChecked();
+    await expect(page.locator('[data-e2e-pp="cc"]')).toHaveValue('');
+
+    // Another card in the new window: charged through it (and refused again here).
+    await typeCard(page);
+    await pay.click();
+    await expect.poll(() => charges.length).toBe(3);
+    await expect(error).toHaveText(DECLINED);
+    expect(sessions).toHaveLength(2);
+    await expect(page.getByTestId('chip-order-confirmation')).toHaveCount(0);
   });
 
   // ── Stage B: the payment section (28/11/2026, ref/chip-order/payment-section-ref.png) ──
