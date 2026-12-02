@@ -5,7 +5,7 @@ import { queryOne } from '@/lib/db';
 import { writeAudit } from '@/lib/db/audit';
 import { alertChipOrderAdmins } from './alerts';
 import { CHIP_ORDER_CONSENT_MISSING_LABEL } from './orderRows';
-import { getCardOrderByNumber, listRecentCardSessions, recordCardFailure, recordCardPayment, type CardOrder } from '@/lib/db/chipOrderCard';
+import { getCardOrderByNumber, listRecentCardSessions, recordCardAttempt, recordCardFailure, recordCardPayment, type CardOrder } from '@/lib/db/chipOrderCard';
 import {
   isApprovedCharge, lookupPaymentRequest, payplusConfigFor, viewTransactions, type PayPlusConfig, type PayPlusMode, type PayPlusTransaction,
 } from '@/lib/payplus/client';
@@ -139,6 +139,30 @@ function failureReason(tx: PayPlusTransaction): string {
   return `העסקה נדחתה (קוד ${tx.statusCode}${said})`;
 }
 
+/** Shva's meaning of the two refusal codes seen live (02/12/2026). */
+const ISSUER_CODE_TEXT: Record<string, string> = { '003': 'התקשר לחברת האשראי', '004': 'סירוב' };
+
+/** A refused attempt as the office reads it (02/12/2026): the card company
+ *  refused, PayPlus's code (and Shva's meaning when known) and text, and the
+ *  company that issued the card. */
+export function attemptReason(tx: Pick<PayPlusTransaction, 'statusCode' | 'statusDescription' | 'issuer' | 'secure3d'>): string {
+  const meaning = ISSUER_CODE_TEXT[tx.statusCode];
+  const said = tx.statusDescription && tx.statusDescription !== tx.statusCode ? ` — ${tx.statusDescription}` : '';
+  const issuer = tx.issuer ? ` · כרטיס של ${tx.issuer}` : '';
+  const secure = tx.secure3d === true ? ' · עם 3D Secure' : '';
+  return `נדחה על ידי חברת האשראי (קוד ${tx.statusCode}${meaning ? ` — ${meaning}` : ''}${said})${issuer}${secure}`;
+}
+
+/** A refused card attempt PayPlus reported → a row for the office. A charge
+ *  or the card check PayPlus files a refused charge under; never a refund. */
+async function keepRefusedAttempt(cfg: PayPlusConfig, tx: PayPlusTransaction, orderNumber: number): Promise<void> {
+  if (tx.statusCode === '000' || (tx.type !== null && tx.type !== 'charge' && tx.type !== 'check')) return;
+  await recordCardAttempt(orderNumber, {
+    env: cfg.mode, source: 'payplus', kind: 'declined', reason: attemptReason(tx), statusCode: tx.statusCode,
+    issuer: tx.issuer, secure3d: tx.secure3d, transactionUid: tx.uid, pageRequestUid: tx.pageRequestUid, attemptedAt: tx.date,
+  });
+}
+
 /** One audit row per anomaly per transaction, however often it is reported. */
 async function auditAnomalyOnce(orderId: string, kind: string, tx: PayPlusTransaction, cfg: PayPlusConfig, source: CardSource): Promise<void> {
   const seen = await queryOne<{ ok: number }>(
@@ -212,6 +236,7 @@ const ANOMALY_TEXT: Record<string, string> = {
 export async function applyPayPlusTransaction(cfg: PayPlusConfig, tx: PayPlusTransaction, source: CardSource): Promise<AppliedTransaction> {
   if (!tx.moreInfo || !/^\d{1,9}$/.test(tx.moreInfo)) return { kind: 'ignored', why: 'no_order_number' };
   const orderNumber = Number(tx.moreInfo);
+  await keepRefusedAttempt(cfg, tx, orderNumber);
   // A refund, a card check, a recurring charge… — not something this flow acts on.
   if (tx.type !== null && tx.type !== 'charge') return { kind: 'ignored', why: `type_${tx.type}` };
 
@@ -383,8 +408,11 @@ export type AppliedCallback = AppliedTransaction;
 export async function applyPayPlusCallback(cfg: PayPlusConfig, tx: PayPlusTransaction): Promise<AppliedCallback> {
   if (tx.pageRequestUid !== null) return applyPayPlusTransaction(cfg, tx, 'payplus_callback');
   if (!tx.moreInfo || !/^\d{1,9}$/.test(tx.moreInfo)) return { kind: 'ignored', why: 'no_order_number' };
-  if (tx.type !== null && tx.type !== 'charge') return { kind: 'ignored', why: `type_${tx.type}` };
   const orderNumber = Number(tx.moreInfo);
+  // A refused attempt is kept for the office from the signed notice itself —
+  // it names no window, but it is PayPlus's word about this order (02/12/2026).
+  await keepRefusedAttempt(cfg, tx, orderNumber);
+  if (tx.type !== null && tx.type !== 'charge') return { kind: 'ignored', why: `type_${tx.type}` };
   const order = await getCardOrderByNumber(orderNumber);
   if (!order) {
     if (tx.statusCode === '000') {

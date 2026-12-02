@@ -16,10 +16,11 @@ import { ChipsTable, type ChipSort, type ChipSortKey } from './ChipsTable';
 import { IssueChipSheet } from './IssueChipSheet';
 import { ChipHolderPanel, type HolderRef } from './ChipHolderPanel';
 import { ChipOrdersPanel } from './ChipOrdersPanel';
+import { ChipPaymentFailures } from './ChipPaymentFailures';
 import { ChipListExports } from './ChipListExports';
 import { CHIPS_SEARCH_INPUT, ChipsToolbar } from './ChipsToolbar';
 import { CHIPS_EXPORT } from '@/lib/chips/exportColumns';
-import type { ChipOrderRow } from '@/lib/chipOrders/model';
+import type { ChipFailedPaymentRow, ChipOrderRow } from '@/lib/chipOrders/model';
 import { chipOrderRowPhone, countOpenChipOrderRows } from '@/lib/chipOrders/orderRows';
 
 // List filter tabs — labels per the chips product spec (ChipTab values).
@@ -132,6 +133,8 @@ export function ChipsPageClient({
     canManageOrders && searchParams.get('view') === 'orders' ? 'orders' : 'chips',
   );
   const [orders, setOrders] = useState<ChipOrderRow[]>([]);
+  /** Web orders still waiting for payment after a failed card attempt (02/12/2026). */
+  const [failedPayments, setFailedPayments] = useState<ChipFailedPaymentRow[]>([]);
   const [unfinishedTests, setUnfinishedTests] = useState(0);
   // Morning has a key (26/11/2026): a queued invoice is "בהפקה", not
   // "ממתינה לחיבור מורנינג".
@@ -153,7 +156,9 @@ export function ChipsPageClient({
     try {
       const res = await fetch('/api/chip-orders', { credentials: 'include' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { items?: ChipOrderRow[]; unfinishedTestOrders?: number; documentsConnected?: boolean };
+      const data = (await res.json()) as {
+        items?: ChipOrderRow[]; unfinishedTestOrders?: number; documentsConnected?: boolean; failedPayments?: ChipFailedPaymentRow[];
+      };
       if (ordersSeq.current !== mine) return;
       // `people` and `line_total` joined the rows on 24/11/2026. A tab left open
       // across a rollback to an older build gets rows without them — the search
@@ -163,6 +168,8 @@ export function ChipsPageClient({
       setOrders(rows.map((r) => ({ ...r, people: Array.isArray(r.people) ? r.people : [], line_total: Number(r.line_total ?? 0) })));
       setUnfinishedTests(typeof data.unfinishedTestOrders === 'number' ? data.unfinishedTestOrders : 0);
       setDocumentsConnected(data.documentsConnected === true);
+      // Absent from an older build's answer (a tab left open across a rollback).
+      setFailedPayments(Array.isArray(data.failedPayments) ? data.failedPayments : []);
       ordersLoaded.current = true;
     } catch (err) {
       if (ordersSeq.current === mine) toast.error(`טעינת ההזמנות נכשלה: ${(err as Error).message}`);
@@ -469,6 +476,8 @@ export function ChipsPageClient({
           ))}
         </div>
       )}
+
+      {view === 'orders' && <ChipPaymentFailures rows={failedPayments} />}
 
       {view === 'orders' && (
         <ChipOrdersPanel

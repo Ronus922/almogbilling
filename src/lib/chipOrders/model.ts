@@ -317,6 +317,33 @@ export function chipOrderStageLabel(stage: ChipOrderStage, linked: number, order
 
 // ── Shapes the staff screen reads ──────────────────────────────────────────
 
+/** One failed card attempt, as the office reads it (02/12/2026). */
+export interface ChipCardAttempt {
+  at: string;
+  /** 'payplus' — PayPlus reported it (the card company refused); 'server' —
+   *  our server could not open a payment window. */
+  source: 'payplus' | 'server';
+  reason: string;
+}
+
+/** /chips → "הזמנות", above the table (02/12/2026, Ronen): a web order that
+ *  still waits for payment after a failed card attempt — so the office can
+ *  call the resident. `attempts` — every one kept (oldest first); an order
+ *  whose refusals came before the attempts were kept shows `last_reason`. */
+export interface ChipFailedPaymentRow {
+  order_id: string;
+  order_number: number;
+  created_at: string;
+  /** When the hourly purge deletes it if it is still unpaid. */
+  purge_at: string;
+  full_name: string;
+  phone_e164: string | null;
+  apartments: string | null;
+  total: number;
+  last_reason: string | null;
+  attempts: ChipCardAttempt[];
+}
+
 /** One row of /chips → "הזמנות": ONE APARTMENT of an open order (13/11/2026;
  *  until then a row was a whole order) — or of a reception order, which stays
  *  in the tab once collected (25/11/2026); a delivered web order only while

@@ -3,7 +3,6 @@
 --
 
 
-
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -1843,6 +1842,42 @@ CREATE TABLE public.chip_lease_uploads (
 --
 
 COMMENT ON TABLE public.chip_lease_uploads IS 'One row per lease file that the issue window uploaded (POST /api/chips/leases) to the private bucket chip-order-leases (key = <uuid>.<ext>). The hourly purge (POST /api/cron/chip-orders-purge) deletes such a file once it is 24 hours old and no chip_order_items / chip_order_holders / chips row points at it, and its row with it; a file that is attached is never deleted, and neither is a file with no row here (the purge never lists the bucket). A save that attaches a lease locks its row first.';
+
+
+--
+-- Name: chip_order_card_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.chip_order_card_attempts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    order_id uuid NOT NULL,
+    source text NOT NULL,
+    kind text NOT NULL,
+    status_code text,
+    reason text NOT NULL,
+    issuer text,
+    secure3d boolean,
+    transaction_uid text,
+    page_request_uid text,
+    env text NOT NULL,
+    attempted_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chip_order_card_attempts_env_check CHECK ((env = ANY (ARRAY['sandbox'::text, 'production'::text]))),
+    CONSTRAINT chip_order_card_attempts_issuer_check CHECK (((issuer IS NULL) OR ((length(issuer) >= 1) AND (length(issuer) <= 40)))),
+    CONSTRAINT chip_order_card_attempts_kind_check CHECK ((kind = ANY (ARRAY['declined'::text, 'technical'::text]))),
+    CONSTRAINT chip_order_card_attempts_page_request_uid_check CHECK (((page_request_uid IS NULL) OR ((length(page_request_uid) >= 8) AND (length(page_request_uid) <= 80)))),
+    CONSTRAINT chip_order_card_attempts_reason_check CHECK (((length(reason) >= 1) AND (length(reason) <= 300))),
+    CONSTRAINT chip_order_card_attempts_source_check CHECK ((source = ANY (ARRAY['payplus'::text, 'server'::text]))),
+    CONSTRAINT chip_order_card_attempts_status_code_check CHECK (((status_code IS NULL) OR ((length(status_code) >= 1) AND (length(status_code) <= 20)))),
+    CONSTRAINT chip_order_card_attempts_transaction_uid_check CHECK (((transaction_uid IS NULL) OR ((length(transaction_uid) >= 8) AND (length(transaction_uid) <= 80))))
+);
+
+
+--
+-- Name: TABLE chip_order_card_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.chip_order_card_attempts IS 'Every failed card attempt of a chip order (02/12/2026): what PayPlus reported, or our server failing to open a payment window. Shown to staff; never card data.';
 
 
 --
@@ -5290,6 +5325,14 @@ ALTER TABLE ONLY public.chip_lease_uploads
 
 
 --
+-- Name: chip_order_card_attempts chip_order_card_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chip_order_card_attempts
+    ADD CONSTRAINT chip_order_card_attempts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: chip_order_card_sessions chip_order_card_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6428,6 +6471,20 @@ CREATE INDEX chip_events_chip_idx ON public.chip_events USING btree (chip_id, cr
 --
 
 CREATE INDEX chip_lease_uploads_uploaded_at_idx ON public.chip_lease_uploads USING btree (uploaded_at);
+
+
+--
+-- Name: chip_order_card_attempts_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX chip_order_card_attempts_order_idx ON public.chip_order_card_attempts USING btree (order_id, attempted_at);
+
+
+--
+-- Name: chip_order_card_attempts_tx_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX chip_order_card_attempts_tx_uniq ON public.chip_order_card_attempts USING btree (transaction_uid) WHERE (transaction_uid IS NOT NULL);
 
 
 --
@@ -8244,6 +8301,14 @@ ALTER TABLE ONLY public.chip_lease_uploads
 
 
 --
+-- Name: chip_order_card_attempts chip_order_card_attempts_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chip_order_card_attempts
+    ADD CONSTRAINT chip_order_card_attempts_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.chip_orders(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chip_order_card_sessions chip_order_card_sessions_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9544,7 +9609,6 @@ ALTER TABLE ONLY public.whatsapp_templates
 --
 
 
-
 --
 -- Dbmate schema migrations
 --
@@ -9708,5 +9772,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261127130538'),
     ('20261128174125'),
     ('20261129085000'),
-    ('20261129090000')
+    ('20261129090000'),
+    ('20261202184354')
 ;

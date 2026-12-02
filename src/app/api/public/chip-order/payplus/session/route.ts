@@ -6,7 +6,7 @@ import { getClientIp } from '@/lib/http/clientIp';
 import { appUrl } from '@/lib/config';
 import { logger } from '@/lib/logger';
 import { getChipOrderSettings } from '@/lib/db/appSettings';
-import { agorot, getCardOrderByToken, LEASE_REQUIRED, leaseMissing, setCardSession } from '@/lib/db/chipOrderCard';
+import { agorot, getCardOrderByToken, LEASE_REQUIRED, leaseMissing, recordCardAttempt, setCardSession } from '@/lib/db/chipOrderCard';
 import { createHostedFieldsSession, disablePaymentRequest, PayPlusApiError } from '@/lib/payplus/client';
 import { priceLine } from '@/lib/chipOrders/model';
 import { cardHolderPhone, type CardSession } from '@/lib/chipOrders/card';
@@ -123,7 +123,14 @@ export async function POST(req: Request) {
       ? { endpoint: e.endpoint, status: e.status, message: e.message }
       : { message: (e as Error).name };
     logger.error('[chip-order] payplus generateLink failed', { orderId: order.id, ...detail });
-    return err(502, 'לא ניתן לפתוח את התשלום כרגע. נסו שוב בעוד כמה דקות.');
+    // Kept for the office (02/12/2026): the resident saw "could not open".
+    await recordCardAttempt(order.order_number, {
+      env: cfg.mode, source: 'server', kind: 'technical',
+      reason: e instanceof PayPlusApiError && e.status === 0
+        ? 'חלון התשלום לא נפתח: PayPlus לא ענה (תקלה טכנית, הכרטיס לא חויב)'
+        : 'חלון התשלום לא נפתח: PayPlus החזיר שגיאה (תקלה טכנית, הכרטיס לא חויב)',
+    });
+    return err(502, 'לא ניתן לפתוח את התשלום כרגע, והכרטיס לא חויב. נסו שוב בעוד כמה דקות.');
   }
 
   // Stored only while the order still waits, at THIS amount; otherwise the
