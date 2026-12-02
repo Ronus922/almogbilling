@@ -440,7 +440,7 @@ export async function listCardAttempts(orderId: string): Promise<CardAttemptRow[
 export async function listFailedPaymentOrders(ttlHours: number): Promise<ChipFailedPaymentRow[]> {
   const r = await query<ChipFailedPaymentRow>(
     `select o.id as order_id, o.order_number, o.created_at::text as created_at,
-            (o.created_at + make_interval(hours => $1::int))::text as purge_at,
+            greatest(o.created_at + make_interval(hours => $1::int), o.purge_hold_until)::text as purge_at,
             o.full_name, o.phone_e164, o.total::float8 as total, o.card_failure_reason as last_reason,
             (select string_agg(i.apartment_number, ', ' order by i.created_at)
                from public.chip_order_items i where i.order_id = o.id) as apartments,

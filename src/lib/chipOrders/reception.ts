@@ -104,6 +104,10 @@ export interface ReceptionContext {
   card_live: boolean;
   /** "אשראי" can be tried in the PayPlus sandbox (a test order; the sandbox is configured). */
   card_test: boolean;
+  /** The office's temporary notice of the chip-order settings (02/12/2026),
+   *  while it is switched on — heads the card payment. Null otherwise, and
+   *  for a viewer who is not offered "אשראי". */
+  pay_notice?: string | null;
   /** The viewer may open a lease ("צפייה בחוזה") — the rule of every lease in
    *  the bucket: chips_orders_manage:view. Without it a block says the lease
    *  is attached, with no link. */

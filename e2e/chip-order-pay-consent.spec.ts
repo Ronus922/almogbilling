@@ -28,6 +28,11 @@ import { StorageStub } from './visitors-stubs';
 //   · POST /payplus/status answers "paid" — it is asked only after a charge.
 // The order save (POST /api/public/chip-order) is the real route on the real
 // (throwaway) database, with the lease in the stand-in Storage.
+//
+// The same server serves the reception window (02/12/2026): with the sandbox
+// placeholders an admin is offered "אשראי" (test mode), and its two routes
+// (…/reception/card, …/card/status) are answered by the browser the same way.
+// The admin is a user row with a session row (removed by their exact ids).
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 pool.on('error', () => undefined);
@@ -42,14 +47,18 @@ const APT_FAIL = `993${tag}4`;
 const APT_TAB = `993${tag}5`;
 const APT_PANEL = `993${tag}6`;
 const APT_DECL = `993${tag}7`;
+const APT_RCPT = `993${tag}8`;
 const PDF = Buffer.from('%PDF-1.4\n% e2e lease\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n');
 const AGREE = /הפרטים שמסרתי הינם נכונים/;
 const AGREE_RENT = /השוכר מתחייב להחזיר את הכרטיס/;
 const VALID_ID = '000000018';
+const NOTICE = 'e2e: כרטיסי מקס אינם מתקבלים כרגע — אפשר לשלם בכרטיס אחר או במזומן בקבלה.';
+const DECLINED_LINE = 'חברת האשראי לא אישרה את העסקה, והכרטיס לא חויב. אפשר לשלם בכרטיס אחר, או לפנות לחברת האשראי שהנפיקה את הכרטיס.';
 
 const storageUrl = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://localhost:54321');
 const storage = new StorageStub();
-const made = { contacts: [] as string[], tokens: new Set<string>() };
+const made = { contacts: [] as string[], tokens: new Set<string>(), users: [] as string[], sessions: [] as string[] };
+let adminId = '';
 const contexts: BrowserContext[] = [];
 const saved: { testMode: unknown; chipOrders: unknown } = { testMode: undefined, chipOrders: undefined };
 let server: ChildProcess | null = null;
@@ -95,10 +104,25 @@ async function waitForServer(): Promise<void> {
  */
 async function cardPage(
   browser: Browser,
-  opts: { phone?: boolean; wallet?: boolean; brands?: string[]; decline?: { attemptsPerWindow: number; replies?: Record<number, unknown> } } = {},
+  opts: {
+    phone?: boolean; wallet?: boolean; brands?: string[]; decline?: { attemptsPerWindow: number; replies?: Record<number, unknown> };
+    /** Signed in as this user (a session row of its own) — the reception window. */
+    asUser?: string;
+  } = {},
 ) {
+  const cookies: { name: string; value: string; domain: string; path: string; httpOnly: boolean; secure: boolean; sameSite: 'Lax'; expires: number }[] = [];
+  if (opts.asUser) {
+    const raw = randomBytes(32).toString('base64url');
+    const sid = createHash('sha256').update(raw).digest('hex');
+    await pool.query(
+      `insert into public.sessions (id, user_id, expires_at, remember) values ($1, $2, now() + interval '3 hours', false)`,
+      [sid, opts.asUser],
+    );
+    made.sessions.push(sid); // removed by this exact id at the end
+    cookies.push({ name: 'almog_sid', value: raw, domain: 'localhost', path: '/', httpOnly: true, secure: true, sameSite: 'Lax', expires: -1 });
+  }
   const ctx = await browser.newContext({
-    storageState: { cookies: [], origins: [] },
+    storageState: { cookies, origins: [] },
     viewport: opts.phone ? { width: 390, height: 844 } : { width: 1280, height: 900 },
     extraHTTPHeaders: { 'X-Real-IP': `198.51.100.${10 + Math.floor(Math.random() * 200)}` },
   });
@@ -195,6 +219,22 @@ async function cardPage(
   await page.route('**/api/public/chip-order/payplus/status', (route) => route.fulfill({
     json: opts.decline ? { ok: true, state: 'failed', charged: 'no', looked: true } : { ok: true, state: 'paid' },
   }));
+  // The reception window's two routes, the same way: a fake TEST session for
+  // the window's chips, and — asked only after a charge — the refusal.
+  await page.route('**/api/chips/reception/card', async (route: Route) => {
+    const body = JSON.parse(route.request().postData() ?? '{}') as { new_chips?: number };
+    sessions.push({ token: 'reception', terms: true, leasesOk: true, at: Date.now() });
+    return route.fulfill({
+      json: {
+        ok: true, token: randomBytes(32).toString('base64url'), order_id: crypto.randomUUID(), order_number: 990000 + sessions.length,
+        amount: 50 * (body.new_chips ?? 1), test: true,
+        session: { page_request_uid: `e2e-rc-${sessions.length}`, hosted_fields_uuid: 'e2e-hf', origin: 'https://restapidev.payplus.co.il' },
+      },
+    });
+  });
+  await page.route('**/api/chips/reception/card/status', (route) => route.fulfill({
+    json: opts.decline ? { ok: true, state: 'failed', charged: 'no', looked: true } : { ok: true, state: 'pending', charged: 'unknown', looked: true },
+  }));
   page.on('response', async (r) => {
     if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/api/public/chip-order') return;
     const body = r.request().postDataBuffer()?.toString('latin1') ?? '';
@@ -247,6 +287,16 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
       const c = await pool.query<{ id: string }>(`insert into public.contacts (apartment_number) values ($1) returning id`, [apt]);
       made.contacts.push(c.rows[0]!.id);
     }
+    // The reception window: an apartment with a registered owner, and an admin.
+    const rc = await pool.query<{ id: string }>(
+      `insert into public.contacts (apartment_number, owner_name, owner_phone) values ($1, 'בעלים רשום', '0539300098') returning id`, [APT_RCPT]);
+    made.contacts.push(rc.rows[0]!.id);
+    const u = await pool.query<{ id: string }>(
+      `insert into public.users (username, email, password_hash, full_name, role, is_active) values ($1, $2, 'x', 'קבלה בדיקה', 'admin', true) returning id`,
+      [`pc-admin-${tag}`, `pc-admin-${tag}@billing.local`],
+    );
+    adminId = u.rows[0]!.id;
+    made.users.push(adminId);
     // The chip-order settings row: the help-line test changes it, and it comes back at the end.
     const settingsRow = await pool.query<{ value: unknown }>(`select value from public.app_settings where key = 'chip_orders'`);
     saved.chipOrders = settingsRow.rows[0]?.value ?? null;
@@ -289,6 +339,8 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
       .map((k) => k.slice('chip-order-leases/'.length));
     for (const key of leaseKeys) await pool.query(`delete from public.chip_lease_uploads where object_key = $1`, [key]);
     for (const id of made.contacts) await pool.query(`delete from public.contacts where id = $1`, [id]);
+    for (const sid of made.sessions) await pool.query(`delete from public.sessions where id = $1`, [sid]);
+    for (const id of made.users) await pool.query(`delete from public.users where id = $1`, [id]);
     if (saved.chipOrders === null) await pool.query(`delete from public.app_settings where key = 'chip_orders'`);
     else if (saved.chipOrders !== undefined) await pool.query(`update public.app_settings set value = $1::jsonb where key = 'chip_orders'`, [JSON.stringify(saved.chipOrders)]);
     if (saved.testMode === null) await pool.query(`delete from public.app_settings where key = 'chip_orders_test_mode'`);
@@ -633,5 +685,91 @@ test.describe.serial('/chip-order: the card before the agreement boxes', () => {
     await page.reload();
     await expect(page.getByTestId('chip-order-pay')).toBeVisible();
     await expect(help).toHaveCount(0);
+  });
+
+  // ── 02/12/2026: the office's temporary notice, and the reception window ──
+
+  test('the office\'s temporary notice: switched on, it is the first line of the payment section; switched off in /settings (no deploy), it is gone', async ({ browser }) => {
+    await pool.query(
+      `insert into public.app_settings (key, value) values ('chip_orders', $1::jsonb)
+       on conflict (key) do update set value = public.app_settings.value || excluded.value`,
+      [JSON.stringify({ payNotice: NOTICE, payNoticeOn: true })],
+    );
+    const { page } = await cardPage(browser, { phone: true });
+    await page.goto(`${BASE}${link}`);
+    const notice = page.getByTestId('chip-order-card-fields').getByTestId('chip-order-pay-notice');
+    await expect(notice).toHaveText(NOTICE);
+    await expect(notice).toHaveAttribute('role', 'note');
+    // The first thing in the section's body — above the card fields.
+    expect(await notice.evaluate((el) => el.parentElement?.firstElementChild === el)).toBe(true);
+    const box = await notice.boundingBox();
+    const fields = await page.getByTestId('chip-order-card-hosted').boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(fields!.y);
+    // Nothing scrolls sideways on a phone.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+
+    // /settings: the switch is on with the text; switched off and saved.
+    const admin = (await cardPage(browser, { asUser: adminId })).page;
+    await admin.goto(`${BASE}/settings`);
+    const setting = admin.getByTestId('chip-order-pay-notice-setting');
+    const toggle = setting.getByTestId('chip-order-pay-notice-switch');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(setting.getByTestId('chip-order-pay-notice-text')).toHaveValue(NOTICE);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await admin.getByTestId('chip-order-settings').getByRole('button', { name: 'שמור' }).click();
+    await expect(admin.getByText('הגדרות הזמנת הצ׳יפים נשמרו')).toBeVisible();
+    const stored = await pool.query<{ on: boolean; text: string }>(
+      `select (value->>'payNoticeOn')::boolean as on, value->>'payNotice' as text from public.app_settings where key = 'chip_orders'`);
+    expect(stored.rows[0]).toEqual({ on: false, text: NOTICE });
+    await page.reload();
+    await expect(page.getByTestId('chip-order-pay')).toBeVisible();
+    await expect(page.getByTestId('chip-order-pay-notice')).toHaveCount(0);
+  });
+
+  test('the reception window ("אשראי", test mode): the notice heads the card payment while it is on, and a card the card company refuses gets the public page\'s line — not "check the card details"', async ({ browser }) => {
+    await pool.query(
+      `insert into public.app_settings (key, value) values ('chip_orders', $1::jsonb)
+       on conflict (key) do update set value = public.app_settings.value || excluded.value`,
+      [JSON.stringify({ payNotice: NOTICE, payNoticeOn: true })],
+    );
+    const { page, charges } = await cardPage(browser, { asUser: adminId, decline: { attemptsPerWindow: 5 } });
+    await page.goto(`${BASE}/chips`);
+    await page.getByRole('button', { name: 'הנפק צ׳יפ' }).click();
+    const issue = page.getByRole('dialog').filter({ hasText: 'הנפקת צ׳יפ' });
+    await issue.getByText('בחר דירה או יחידה…').click();
+    await page.getByPlaceholder('מספר דירה או שם דייר…').fill(APT_RCPT);
+    await page.locator('[data-slot="popover-content"]').getByRole('button').filter({ hasText: APT_RCPT }).first().click();
+    const block = issue.getByTestId('chip-holder-block').first();
+    const input = block.getByLabel(/^מספר צ׳יפ/);
+    await input.click();
+    await input.fill(`PC${tag}1`);
+    await input.press('Enter');
+    await expect(block.getByText(`PC${tag}1`, { exact: true })).toBeVisible();
+    // A card payment needs the orderer's name.
+    await issue.locator('#ord-name').fill('בודק קבלה');
+    await issue.getByTestId('chip-pay-card').click();
+
+    const card = issue.getByTestId('chip-reception-card');
+    await expect(card.getByTestId('chip-reception-pay-notice')).toHaveText(NOTICE);
+    await typeCard(page);
+    await card.getByTestId('chip-reception-card-charge').click();
+    await expect(card.getByTestId('chip-reception-card-error')).toHaveText(DECLINED_LINE);
+    expect(charges).toHaveLength(1);
+    // The fields stay for another card; nothing was saved.
+    await expect(card.getByTestId('chip-reception-card-charge')).toBeEnabled();
+
+    // Switched off: the next window has no notice.
+    await pool.query(`update public.app_settings set value = value || '{"payNoticeOn":false}'::jsonb where key = 'chip_orders'`);
+    await page.reload();
+    await page.getByRole('button', { name: 'הנפק צ׳יפ' }).click();
+    await issue.getByText('בחר דירה או יחידה…').click();
+    await page.getByPlaceholder('מספר דירה או שם דייר…').fill(APT_RCPT);
+    await page.locator('[data-slot="popover-content"]').getByRole('button').filter({ hasText: APT_RCPT }).first().click();
+    await block.getByLabel(/^מספר צ׳יפ/).fill(`PC${tag}2`);
+    await block.getByLabel(/^מספר צ׳יפ/).press('Enter');
+    await issue.getByTestId('chip-pay-card').click();
+    await expect(issue.getByTestId('chip-reception-card')).toBeVisible();
+    await expect(issue.getByTestId('chip-reception-pay-notice')).toHaveCount(0);
   });
 });

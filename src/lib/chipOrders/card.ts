@@ -61,6 +61,38 @@ export function cardFailureIsGeneral(response: unknown, via: 'card' | 'wallet' =
   return cardFailureMessage(response, via) === GENERAL_FAILURE;
 }
 
+/** What our server said after an attempt the SDK reported refused: `verdict`
+ *  'no' only when PayPlus itself ruled a charge out in that answer;
+ *  `declined` — PayPlus reported an attempt of the order refused by the card
+ *  company (the status routes' state 'failed'). */
+export interface RefusalAsked {
+  verdict: 'no' | 'unknown';
+  declined: boolean;
+}
+
+/**
+ * The line for a card attempt that did not go through — the public order page
+ * and the reception window alike (02/12/2026). A specific line of the SDK (a
+ * field, a known code) first: it is about THIS attempt. Else PayPlus's report
+ * that the card company refused (with "not charged" only when that same
+ * answer ruled a charge out); else the issuer's 3-D Secure window, when it was
+ * part of the attempt; else the general line.
+ */
+export function cardRefusalLine(
+  reply: unknown, via: 'card' | 'wallet', asked: RefusalAsked, secure3dSeen: boolean,
+): string {
+  if (!cardFailureIsGeneral(reply, via)) return cardFailureMessage(reply, via);
+  if (asked.declined) return asked.verdict === 'no' ? CARD_TEXT.declined : CARD_TEXT.declinedUnconfirmed;
+  if (secure3dSeen) return CARD_TEXT.secure3dFailed;
+  return cardFailureMessage(reply, via);
+}
+
+/** Why a charge with no answer from the SDK failed, once PayPlus ruled a
+ *  charge out — null when nothing more is known than "not charged". */
+export function cardNotChargedReason(declined: boolean, secure3dSeen: boolean): string | null {
+  return declined ? CARD_TEXT.declined : secure3dSeen ? CARD_TEXT.secure3dFailed : null;
+}
+
 // A wallet button (Google Pay / Apple Pay) ends with the same kind of reply,
 // plus two of its own: the SDK's "{apple,google}-pay-not-available", and a
 // sheet the customer closed. Checked first, and only for a wallet reply.

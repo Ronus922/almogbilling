@@ -499,6 +499,8 @@
      (receptionCard.tsx). */
   .ci-cardpay { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
   .ci-cardpay > .ci-reason.ci-flat { margin-top: 0; }
+  /* The office's temporary notice of /settings (02/12/2026) heads the section. */
+  .ci-cardpay > .ci-note { margin-top: 0; }
   /* The test mode — amber, like the strip of the public page in test mode. */
   .ci-cardtest {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px;

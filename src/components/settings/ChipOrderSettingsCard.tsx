@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { DEFAULT_CHIP_ORDER_SETTINGS, type ChipOrderSettings } from '@/lib/chipOrders/model';
+import { DEFAULT_CHIP_ORDER_SETTINGS, PAY_NOTICE_MAX, type ChipOrderSettings } from '@/lib/chipOrders/model';
 import { ChipOrderTestModeSection } from './ChipOrderTestModeSection';
 
 /** Card payment as the server reports it (GET /api/settings/chip-orders →
@@ -48,7 +48,8 @@ interface SettingsAnswer {
 /**
  * Chip orders (/chip-order, 12/11/2026) — the price per chip (one flat price
  * since 21/11/2026: no threshold, no quantity limit), the pickup and terms
- * texts, and the page switch. The switch opens the page only when real card
+ * texts, the page switch, and the temporary notice of the payment section
+ * (02/12/2026). The switch opens the page only when real card
  * charging is armed too (26/11/2026 — PayPlus: its mode, its keys and the
  * live-charging switch are server env). Under the form, READ ONLY: the state
  * of card payment (PayPlus) and of the documents (Morning) — yes / no and
@@ -75,6 +76,8 @@ export function ChipOrderSettingsCard({
     termsText: '',
     ordersOpen: false,
     helpWhatsapp: DEFAULT_CHIP_ORDER_SETTINGS.helpWhatsapp,
+    payNotice: DEFAULT_CHIP_ORDER_SETTINGS.payNotice,
+    payNoticeOn: false,
   });
 
   useEffect(() => {
@@ -93,6 +96,8 @@ export function ChipOrderSettingsCard({
           termsText: d.settings.termsText,
           ordersOpen: d.settings.ordersOpen,
           helpWhatsapp: d.settings.helpWhatsapp,
+          payNotice: d.settings.payNotice,
+          payNoticeOn: d.settings.payNoticeOn,
         });
       } catch {
         if (!cancelled) {
@@ -124,11 +129,16 @@ export function ChipOrderSettingsCard({
           termsText: form.termsText,
           ordersOpen: form.ordersOpen,
           helpWhatsapp: form.helpWhatsapp,
+          payNotice: form.payNotice,
+          payNoticeOn: form.payNoticeOn,
         }),
       });
       const data = (await r.json().catch(() => ({}))) as Partial<SettingsAnswer> & { error?: string };
       if (!r.ok) throw new Error(data.error ?? 'שמירה נכשלה');
-      if (data.settings) setForm((f) => ({ ...f, helpWhatsapp: data.settings!.helpWhatsapp }));
+      if (data.settings) {
+        const s = data.settings;
+        setForm((f) => ({ ...f, helpWhatsapp: s.helpWhatsapp, payNotice: s.payNotice, payNoticeOn: s.payNoticeOn }));
+      }
       if (data.payments) setPayments(data.payments);
       if (data.morning) setMorning(data.morning);
       toast.success('הגדרות הזמנת הצ׳יפים נשמרו');
@@ -224,6 +234,39 @@ export function ChipOrderSettingsCard({
             <p id="co-helpWhatsapp-hint" className="text-[12px] text-slate-500">
               מוצג בעמוד ההזמנה מתחת לכפתור התשלום: „נתקעת בתשלום? כתבו לנו בוואטסאפ ונעזור”. ריק — השורה לא מוצגת.
             </p>
+          </div>
+        </div>
+
+        {/* The temporary notice (02/12/2026, Ronen — while MAX-issued cards are
+            refused at the terminal): on the public page and in the reception
+            window from the save on, no deploy. */}
+        <div className="flex flex-col gap-4 rounded-lg border border-slate-200 p-4" data-testid="chip-order-pay-notice-setting">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-900">הודעה זמנית באזור התשלום</p>
+              <p className="mt-0.5 text-[12.5px] text-slate-500">
+                מוצגת בראש אזור התשלום בעמוד ההזמנה ובתשלום באשראי בחלון הקבלה, כל עוד המתג דלוק. נכנסת לתוקף מיד עם השמירה.
+              </p>
+            </div>
+            <Switch
+              checked={form.payNoticeOn}
+              onCheckedChange={(v) => set('payNoticeOn', v === true)}
+              disabled={disabled}
+              aria-label="הודעה זמנית באזור התשלום"
+              data-testid="chip-order-pay-notice-switch"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="co-payNotice" className="text-base font-medium text-muted-foreground">נוסח ההודעה</Label>
+            <Textarea
+              id="co-payNotice"
+              value={form.payNotice}
+              onChange={(e) => set('payNotice', e.target.value)}
+              maxLength={PAY_NOTICE_MAX}
+              disabled={disabled}
+              className="min-h-[72px] px-3 py-2"
+              data-testid="chip-order-pay-notice-text"
+            />
           </div>
         </div>
 

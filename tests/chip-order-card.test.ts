@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { cardBrandsFrom, cardFailureIsGeneral, cardFailureMessage, cardHolderPhone, consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss } from '@/lib/chipOrders/card';
+import {
+  CARD_TEXT, cardBrandsFrom, cardFailureIsGeneral, cardFailureMessage, cardHolderPhone, cardNotChargedReason, cardRefusalLine,
+  consentMissingLine, isValidIsraeliId, sdkSaysPageExpired, sdkSaysRefused, hostedFieldsCss,
+} from '@/lib/chipOrders/card';
 
 // Card payment of /chip-order — the pure part the form uses: the holder's ID
 // check, the phone 3-D Secure needs, what the customer reads when a charge is
@@ -59,6 +62,29 @@ describe('cardFailureIsGeneral — the page knows nothing specific about the rep
     expect(cardFailureIsGeneral({ success: false, errors: [{ field: 'cvv', message: 'cvv-is-invalid' }] })).toBe(false);
     expect(cardFailureIsGeneral({ success: false, message: 'credit-card-number-is-invalid' })).toBe(false);
     expect(cardFailureIsGeneral({ success: false, data: { status_description: 'Transaction declined by issuer' } })).toBe(false);
+  });
+});
+
+describe('cardRefusalLine — one line for the public page and the reception window (02/12/2026)', () => {
+  const general = { success: false };
+  const cvv = { success: false, errors: [{ field: 'cvv', message: 'cvv-is-invalid' }] };
+  it('a specific line of the SDK wins: it is about this attempt', () => {
+    expect(cardRefusalLine(cvv, 'card', { verdict: 'no', declined: true }, true)).toBe(cardFailureMessage(cvv));
+  });
+  it('the card company refused (PayPlus): "not charged" only when that answer ruled a charge out', () => {
+    expect(cardRefusalLine(general, 'card', { verdict: 'no', declined: true }, false)).toBe(CARD_TEXT.declined);
+    expect(cardRefusalLine(general, 'card', { verdict: 'unknown', declined: true }, false)).toBe(CARD_TEXT.declinedUnconfirmed);
+    expect(CARD_TEXT.declinedUnconfirmed).not.toContain('לא חויב');
+  });
+  it('the refusal wins over 3-D Secure; 3-D Secure over the general line', () => {
+    expect(cardRefusalLine(general, 'card', { verdict: 'no', declined: true }, true)).toBe(CARD_TEXT.declined);
+    expect(cardRefusalLine(general, 'card', { verdict: 'no', declined: false }, true)).toBe(CARD_TEXT.secure3dFailed);
+    expect(cardRefusalLine(general, 'card', { verdict: 'no', declined: false }, false)).toBe(cardFailureMessage(general));
+  });
+  it('after a charge with no SDK answer that PayPlus ruled out: the refusal, else 3-D Secure, else nothing more', () => {
+    expect(cardNotChargedReason(true, true)).toBe(CARD_TEXT.declined);
+    expect(cardNotChargedReason(false, true)).toBe(CARD_TEXT.secure3dFailed);
+    expect(cardNotChargedReason(false, false)).toBeNull();
   });
 });
 

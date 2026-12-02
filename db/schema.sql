@@ -2178,6 +2178,7 @@ CREATE TABLE public.chip_orders (
     delivery_note_at timestamp with time zone,
     terms_accepted_at timestamp with time zone,
     short_code text DEFAULT public.chip_order_new_short_code() NOT NULL,
+    purge_hold_until timestamp with time zone,
     CONSTRAINT chip_orders_address_check CHECK ((((source = 'reception'::text) AND (address IS NULL)) OR ((address IS NOT NULL) AND ((length(btrim(address)) >= 2) AND (length(btrim(address)) <= 300))))),
     CONSTRAINT chip_orders_address_city_check CHECK (((address_city IS NULL) OR ((length(btrim(address_city)) >= 2) AND (length(btrim(address_city)) <= 100)))),
     CONSTRAINT chip_orders_address_street_check CHECK (((address_street IS NULL) OR ((length(btrim(address_street)) >= 2) AND (length(btrim(address_street)) <= 200)))),
@@ -2387,6 +2388,13 @@ COMMENT ON COLUMN public.chip_orders.delivery_note IS 'הערת מסירה — w
 --
 
 COMMENT ON COLUMN public.chip_orders.short_code IS 'The short tracking code (29/11/2026): https://<site>/t/<short_code> opens the public tracking page, read only. 10 characters, no look-alikes, unique, made by chip_order_new_short_code() as the default. Not a payment credential — the payment routes take tracking_token only.';
+
+
+--
+-- Name: COLUMN chip_orders.purge_hold_until; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chip_orders.purge_hold_until IS 'An unpaid order is not purged before this moment (02/12/2026); NULL = 48 hours after created_at only.';
 
 
 --
@@ -9773,5 +9781,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261128174125'),
     ('20261129085000'),
     ('20261129090000'),
-    ('20261202184354')
+    ('20261202184354'),
+    ('20261202202216')
 ;

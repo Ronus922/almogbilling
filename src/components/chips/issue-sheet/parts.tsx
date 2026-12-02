@@ -147,9 +147,9 @@ export function Section({ icon, tone, title, sub, children }: {
   );
 }
 
-export function AmberNote({ children }: { children: ReactNode }) {
+export function AmberNote({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <div className="ci-note">
+    <div className="ci-note" data-testid={testId}>
       <AlertIco />
       <span>{children}</span>
     </div>

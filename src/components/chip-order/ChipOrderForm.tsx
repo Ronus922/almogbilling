@@ -80,7 +80,7 @@ import {
 } from '@/lib/chipOrders/formErrors';
 import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
 import {
-  CARD_TEXT, cardAmountChangedHint, cardFailureIsGeneral, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
+  CARD_TEXT, cardAmountChangedHint, cardHolderPhone, cardNotChargedReason, cardRefusalLine, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
 import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle, type PayMethod } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
@@ -300,6 +300,7 @@ function Err({ k, errors }: { k: string; errors: Record<string, string> }) {
 
 export function ChipOrderForm({
   apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false, helpWhatsappUrl = null,
+  payNotice = null,
 }: {
   apartments: string[];
   pricing: Pricing;
@@ -315,6 +316,9 @@ export function ChipOrderForm({
   /** "נתקעת בתשלום?" under the pay button (28/11/2026): the wa.me link of the
    *  chip-order settings' number; null = the setting is empty, no line. */
   helpWhatsappUrl?: string | null;
+  /** The office's temporary notice (02/12/2026, /settings), at the top of the
+   *  payment section; null = switched off. */
+  payNotice?: string | null;
 }) {
   const testHeaders: Record<string, string> = testToken ? { [CHIP_ORDER_TEST_HEADER]: testToken } : {};
   const seq = useRef(1);
@@ -869,18 +873,6 @@ export function ChipOrderForm({
     return { verdict: charged, declined };
   }
 
-  /** The line for an attempt that did not go through. A specific line of the
-   *  SDK (a field, a code of ours) first — it is about THIS attempt. Else
-   *  PayPlus's report that the card company refused (with "not charged" only
-   *  when that same answer ruled a charge out); else the 3-D Secure window,
-   *  when it was part of the attempt; else the general line. */
-  function refusalLine(reply: unknown, via: 'card' | 'wallet', asked: { verdict: 'no' | 'unknown'; declined: boolean }): string {
-    if (!cardFailureIsGeneral(reply, via)) return cardFailureMessage(reply, via);
-    if (asked.declined) return asked.verdict === 'no' ? CARD_TEXT.declined : CARD_TEXT.declinedUnconfirmed;
-    if (secure3dSeen.current) return CARD_TEXT.secure3dFailed;
-    return cardFailureMessage(reply, via);
-  }
-
   /** A failure on our side (the window, the fields): the help line is named
    *  when the page shows it. */
   function withHelp(text: string): string {
@@ -920,7 +912,7 @@ export function ChipOrderForm({
     if (answer.verdict === 'paid') return;
     if (answer.verdict === 'no') {
       // PayPlus ruled a charge out. Why the attempt failed, when it is known.
-      const why = answer.declined ? CARD_TEXT.declined : secure3dSeen.current ? CARD_TEXT.secure3dFailed : null;
+      const why = cardNotChargedReason(answer.declined, secure3dSeen.current);
       if (why) setServerError(why);
       // The SDK never answered: that session is unusable (disabled or expired
       // at PayPlus without its event) — a new one, never the dead one again.
@@ -959,7 +951,7 @@ export function ChipOrderForm({
     const asked = await askPaid(order, 1);
     if (asked.verdict === 'paid') return;
     // Everything typed stays; the order goes on waiting for payment.
-    setServerError(refusalLine(reply, via, { verdict: asked.verdict, declined: asked.declined }));
+    setServerError(cardRefusalLine(reply, via, { verdict: asked.verdict, declined: asked.declined }, secure3dSeen.current));
     if (cardDead.current || !sessionRef.current) {
       // Out of attempts (PayPlus's count) or expired meanwhile: not the
       // resident's problem — a new window, with the refusal still said above.
@@ -1346,6 +1338,7 @@ export function ChipOrderForm({
           <div><b>פרטי תשלום</b><small>מלאו את פרטי הכרטיס כאן. אין צורך לעבור לאתר חיצוני.</small></div>
         </div>
         <div className="cr-cbody">
+          {payNotice && <p className="cr-paynotice" role="note" data-testid="chip-order-pay-notice">{payNotice}</p>}
           {(saving || saved) && (
             <p className="cr-ppinfo cr-ppinfo-first" role="status" data-testid="chip-order-saved">
               {saving || !saved ? CARD_TEXT.saving : (

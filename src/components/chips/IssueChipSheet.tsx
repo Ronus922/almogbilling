@@ -1430,6 +1430,7 @@ function RegistryIssueSheet({
                 orderer={ordererShown}
                 live={reception.card_live}
                 testAvailable={reception.card_test}
+                notice={reception.pay_notice ?? null}
                 disabled={disabledAll}
                 card={card}
                 // Only the window's current panel is heard (`cardSession`).
