@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { normalizeLegalContact, type LegalContact } from '@/lib/validation/legalContact';
 import { validatePhone } from '@/lib/validation';
 import { CHIP_RESIDENT_ROLES } from '@/lib/constants/chips';
-import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, HELP_WHATSAPP_RE } from '@/lib/chipOrders/model';
+import { CHIP_ORDER_APT_LIMIT_MESSAGE, CHIP_ORDER_LIMITS, HELP_WHATSAPP_RE, PAY_NOTICE_MAX } from '@/lib/chipOrders/model';
 import { isPickupPersonKey } from '@/lib/chipOrders/pickup';
 import { WHATSAPP_ATTACHMENT_LIMITS, WHATSAPP_MESSAGE_MAX_FILES } from '@/lib/constants/whatsappAttachments';
 import { FINANCE_RECEIPT_LIMITS } from '@/lib/constants/finance';
@@ -658,6 +658,13 @@ export const chipOrderSettingsBodySchema = z.object({
   helpWhatsapp: z.string().trim().transform((v) => v.replace(/[\s-]/g, ''))
     .refine((v) => v === '' || HELP_WHATSAPP_RE.test(v), 'מספר וואטסאפ לא תקין — נייד ישראלי (05X) או ריק')
     .optional(),
+  // The temporary notice of the payment section (02/12/2026). Optional, like
+  // the help number: an older tab saves without them.
+  payNotice: z.string().trim().max(PAY_NOTICE_MAX, `ההודעה ארוכה מדי — עד ${PAY_NOTICE_MAX} תווים`).optional(),
+  payNoticeOn: z.boolean().optional(),
+}).refine((v) => v.payNoticeOn !== true || (v.payNotice ?? '').length > 0, {
+  message: 'יש לכתוב את נוסח ההודעה לפני שמפעילים אותה',
+  path: ['payNotice'],
 });
 
 /** POST /api/chip-orders/test-mode — switch the test mode of /chip-order. */

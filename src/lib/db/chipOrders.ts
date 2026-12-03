@@ -1082,7 +1082,9 @@ export interface StaleUnpaidOrder {
  *  `hours` ago — the hourly purge's candidates, oldest first. Test orders are
  *  never purged here (they are deleted only by hand). An order whose payment
  *  page was opened in the last SESSION_LOOKUP_MINUTES is not a candidate: that
- *  page may still be charged (the delete checks it again, under the row lock). */
+ *  page may still be charged (the delete checks it again, under the row lock).
+ *  Nor is an order held past its time (purge_hold_until, 02/12/2026 — set by
+ *  hand for residents the office still calls) until that moment passed. */
 export async function listStaleUnpaidOrders(hours: number, limit = 200): Promise<StaleUnpaidOrder[]> {
   const r = await query<StaleUnpaidOrder>(
     `select o.id, o.order_number, o.grow_process_id, o.card_env,
@@ -1090,6 +1092,7 @@ export async function listStaleUnpaidOrders(hours: number, limit = 200): Promise
        from public.chip_orders o
       where o.status = 'pending_payment' and o.paid_at is null and not o.is_test
         and o.created_at < now() - make_interval(hours => $1)
+        and (o.purge_hold_until is null or o.purge_hold_until < now())
         and (o.card_session_at is null or o.card_session_at < now() - make_interval(mins => $3))
         and not exists (select 1 from public.chip_order_card_sessions s
                          where s.order_id = o.id and s.created_at >= now() - make_interval(mins => $3))
@@ -1127,6 +1130,7 @@ export async function deleteChipOrderWithLeases(
         `select id from public.chip_orders
           where id = $1 and status = 'pending_payment' and paid_at is null and not is_test
             and (card_session_at is null or card_session_at < now() - make_interval(mins => $2))
+            and (purge_hold_until is null or purge_hold_until < now())
           for update`,
         [id, SESSION_LOOKUP_MINUTES],
       )

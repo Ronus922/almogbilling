@@ -127,7 +127,21 @@ export interface ChipOrderSettings {
    *  an Israeli mobile number (05X, 10 digits) the line opens in WhatsApp.
    *  Empty = the line is not shown. */
   helpWhatsapp: string;
+  /** A temporary notice of the office (02/12/2026, Ronen — while MAX-issued
+   *  cards are refused at the terminal): one free-text line at the top of the
+   *  payment section of /chip-order and of the reception window's card
+   *  payment. Shown only while `payNoticeOn` and the text is not empty;
+   *  switched from /settings, no deploy. */
+  payNotice: string;
+  payNoticeOn: boolean;
 }
+
+/** The notice's first text (02/12/2026). */
+export const DEFAULT_PAY_NOTICE =
+  'שימו לב: בשל תקלה זמנית אצל חברת הסליקה, כרטיסי אשראי של מקס אינם מתקבלים כרגע. אפשר לשלם בכרטיס של ישראכרט או כאל, או במזומן בקבלה.';
+
+/** The notice's longest text — one line of a payment section, not a page. */
+export const PAY_NOTICE_MAX = 300;
 
 export const DEFAULT_CHIP_ORDER_SETTINGS: ChipOrderSettings = {
   unitPrice: 50,
@@ -135,7 +149,15 @@ export const DEFAULT_CHIP_ORDER_SETTINGS: ChipOrderSettings = {
   termsText: '',
   ordersOpen: false,
   helpWhatsapp: '0526628944',
+  payNotice: DEFAULT_PAY_NOTICE,
+  payNoticeOn: false,
 };
+
+/** The notice to show now, or null — switched off, or no text. */
+export function activePayNotice(s: Pick<ChipOrderSettings, 'payNotice' | 'payNoticeOn'>): string | null {
+  const text = s.payNotice.trim();
+  return s.payNoticeOn && text ? text : null;
+}
 
 /** A stored help number as the settings keep it: an Israeli mobile, 05X + 8 digits. */
 export const HELP_WHATSAPP_RE = /^05\d{8}$/;
@@ -316,6 +338,33 @@ export function chipOrderStageLabel(stage: ChipOrderStage, linked: number, order
 }
 
 // ── Shapes the staff screen reads ──────────────────────────────────────────
+
+/** One failed card attempt, as the office reads it (02/12/2026). */
+export interface ChipCardAttempt {
+  at: string;
+  /** 'payplus' — PayPlus reported it (the card company refused); 'server' —
+   *  our server could not open a payment window. */
+  source: 'payplus' | 'server';
+  reason: string;
+}
+
+/** /chips → "הזמנות", above the table (02/12/2026, Ronen): a web order that
+ *  still waits for payment after a failed card attempt — so the office can
+ *  call the resident. `attempts` — every one kept (oldest first); an order
+ *  whose refusals came before the attempts were kept shows `last_reason`. */
+export interface ChipFailedPaymentRow {
+  order_id: string;
+  order_number: number;
+  created_at: string;
+  /** When the hourly purge deletes it if it is still unpaid. */
+  purge_at: string;
+  full_name: string;
+  phone_e164: string | null;
+  apartments: string | null;
+  total: number;
+  last_reason: string | null;
+  attempts: ChipCardAttempt[];
+}
 
 /** One row of /chips → "הזמנות": ONE APARTMENT of an open order (13/11/2026;
  *  until then a row was a whole order) — or of a reception order, which stays

@@ -13,8 +13,12 @@
 //   · the processor's frames take the card; "חיוב ₪N" submits it;
 //   · what the SDK reports never pays anything: the window asks OUR server
 //     (POST /api/chips/reception/card/status), which asks PayPlus. A definite
-//     refusal keeps the fields (the card can be typed again); no answer → "בדוק
+//     refusal keeps the fields (the card can be typed again) and says why with
+//     the public page's own lines (02/12/2026: the card company's refusal as
+//     PayPlus reported it, 3-D Secure — cardRefusalLine); no answer → "בדוק
 //     שוב", and never a second charge offered;
+//   · the office's temporary notice of /settings (02/12/2026) heads the
+//     section while it is switched on;
 //   · a change of the new chips after the session opened opens a new one (the
 //     server prices it anew); the orderer's details and the holders' roles go
 //     to the order with the save, so they need no new session — except the
@@ -38,11 +42,13 @@ import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle } from '@/components/chip-order/PayPlusCardFields';
-import { CARD_TEXT, cardFailureMessage, cardHolderPhone, sdkSaysPageExpired, sdkSaysRefused } from '@/lib/chipOrders/card';
+import {
+  CARD_TEXT, cardHolderPhone, cardNotChargedReason, cardRefusalLine, sdkSaysPageExpired, sdkSaysRefused,
+} from '@/lib/chipOrders/card';
 import { formatIlsAfter } from '@/lib/chipOrders/model';
 import { RECEPTION_MAX_PAID_CHIPS, type OrdererFields } from '@/lib/chipOrders/reception';
 import { toPortalE164 } from '@/lib/portal/phone';
-import { AlertIco, CheckIco } from './parts';
+import { AlertIco, AmberNote, CheckIco } from './parts';
 
 /** The card payment of the window, as the window keeps it: the reception
  *  order it pays (its token travels with the save), what was charged, for how
@@ -115,7 +121,7 @@ interface StatusAnswer {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function ReceptionCardPanel({
-  contactId, newChips, amount, role, orderer, live, testAvailable, disabled, card, onCard, onCharging,
+  contactId, newChips, amount, role, orderer, live, testAvailable, notice = null, disabled, card, onCard, onCharging,
 }: {
   contactId: string;
   /** New chips in the save — what the card pays for. */
@@ -130,6 +136,9 @@ export function ReceptionCardPanel({
   live: boolean;
   /** The PayPlus sandbox is configured — the test mode can be used. */
   testAvailable: boolean;
+  /** The temporary notice of the chip-order settings (02/12/2026), when it is
+   *  switched on — at the top of the section. */
+  notice?: string | null;
   disabled: boolean;
   card: ReceptionCardState | null;
   onCard: (c: ReceptionCardState | null) => void;
@@ -146,6 +155,8 @@ export function ReceptionCardPanel({
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [secure3d, setSecure3d] = useState(false);
+  /** The issuer's 3-D Secure window opened during the charge in flight. */
+  const secure3dSeen = useRef(false);
   const [cancelling, setCancelling] = useState(false);
   // Real charging off → test mode only.
   const [testChoice, setTestChoice] = useState(false);
@@ -241,9 +252,13 @@ export function ReceptionCardPanel({
     setPhase('ready');
   }
 
-  /** "Was it paid?" — asked of OUR server, which hears it from PayPlus. */
-  async function askPaid(token: string, rounds: number): Promise<'paid' | 'no' | 'unknown'> {
+  /** "Was it paid?" — asked of OUR server, which hears it from PayPlus.
+   *  `verdict`: 'paid', or what the last answer said about a charge — 'no'
+   *  only when PayPlus itself ruled one out. `declined`: PayPlus reported an
+   *  attempt of this order refused by the card company (state 'failed'). */
+  async function askPaid(token: string, rounds: number): Promise<{ verdict: 'paid' | 'no' | 'unknown'; declined: boolean }> {
     let charged: 'no' | 'unknown' = 'unknown';
+    let declined = false;
     for (let i = 0; i < rounds; i++) {
       if (i > 0) await sleep(2500);
       try {
@@ -270,15 +285,16 @@ export function ReceptionCardPanel({
           setNote(null);
           setError(null);
           setPhase('paid');
-          return 'paid';
+          return { verdict: 'paid', declined: false };
         }
+        if (res.ok && data.state === 'failed') declined = true;
         // Only an answer for which the server asked PayPlus changes the verdict.
         if (!res.ok || data.looked !== false) charged = res.ok && data.charged === 'no' ? 'no' : 'unknown';
       } catch {
         charged = 'unknown';
       }
     }
-    return charged;
+    return { verdict: charged, declined };
   }
 
   /** After a charge that may have gone through: wait for the server's word.
@@ -288,11 +304,14 @@ export function ReceptionCardPanel({
     setNote(null);
     setError(null);
     const answer = await askPaid(token, rounds);
-    if (answer === 'paid') return;
-    if (answer === 'no') {
+    if (answer.verdict === 'paid') return;
+    if (answer.verdict === 'no') {
+      // PayPlus ruled a charge out. Why the attempt failed, when it is known.
+      const why = cardNotChargedReason(answer.declined, secure3dSeen.current);
+      if (why) setError(why);
       // No answer from the SDK and nothing charged: that session is unusable.
       if (timedOut) dead.current ??= 'expired';
-      setNote(timedOut ? CARD_TEXT.expired : CARD_TEXT.notCharged);
+      setNote(timedOut ? CARD_TEXT.expired : why ? null : CARD_TEXT.notCharged);
       setPhase(dead.current || !openedKey.current ? 'closed' : 'ready');
       return;
     }
@@ -306,7 +325,7 @@ export function ReceptionCardPanel({
     if (sdkSaysPageExpired(reply)) {
       // The page request is gone at PayPlus: ask once, then a new session.
       setPhase('verifying');
-      if ((await askPaid(token, 1)) === 'paid') return;
+      if ((await askPaid(token, 1)).verdict === 'paid') return;
       dead.current = 'expired';
       setError(null);
       setNote(CARD_TEXT.expired);
@@ -315,9 +334,12 @@ export function ReceptionCardPanel({
     }
     if (!sdkSaysRefused(reply)) return verifyCard(token, VERIFY_ROUNDS, reply === 'timeout');
     setPhase('verifying');
-    if ((await askPaid(token, 1)) === 'paid') return;
-    // The card can be typed again; nothing else changes.
-    setError(cardFailureMessage(reply));
+    const asked = await askPaid(token, 1);
+    if (asked.verdict === 'paid') return;
+    // The card can be typed again; nothing else changes. The public page's
+    // line for it (02/12/2026): the card company's refusal when PayPlus
+    // reported one, not the general "check the card details".
+    setError(cardRefusalLine(reply, 'card', { verdict: asked.verdict, declined: asked.declined }, secure3dSeen.current));
     if (dead.current) {
       setNote(dead.current === 'expired' ? CARD_TEXT.expired : CARD_TEXT.noAttempts);
       setPhase('closed');
@@ -338,6 +360,7 @@ export function ReceptionCardPanel({
     }
     setError(null);
     setNote(null);
+    secure3dSeen.current = false;
     setPhase('paying');
     const reply = await fields.current?.pay();
     if (reply == null) {
@@ -351,6 +374,7 @@ export function ReceptionCardPanel({
   function onEvent(e: CardFieldsEvent) {
     if (e.type === 'secure3d') {
       setSecure3d(e.open);
+      if (e.open && phaseRef.current === 'paying') secure3dSeen.current = true;
     } else if (e.type === 'dead') {
       dead.current = e.why;
       setNote(e.why === 'expired' ? CARD_TEXT.expired : CARD_TEXT.noAttempts);
@@ -460,6 +484,7 @@ export function ReceptionCardPanel({
 
   return (
     <div className="ci-cardpay" data-testid="chip-reception-card">
+      {notice && !paid && <AmberNote testId="chip-reception-pay-notice">{notice}</AmberNote>}
       {testAvailable && (
         // The whole amber row is the switch's label: a 44px target, not just the switch.
         <label className="ci-cardtest" data-testid="chip-reception-card-test">

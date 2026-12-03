@@ -69,7 +69,7 @@ vi.mock('@/lib/storage/chipOrderLeaseStorage', () => ({
 vi.mock('@/lib/chipOrders/notify', () => ({ notifyChipOrder: vi.fn(async () => undefined), afterOrderPaid: vi.fn(async () => undefined) }));
 
 const db = await import('@/lib/db/chipOrders');
-const { setCardSession } = await import('@/lib/db/chipOrderCard');
+const { setCardSession, recordCardAttempt, listFailedPaymentOrders } = await import('@/lib/db/chipOrderCard');
 const { purgeUnpaidChipOrders, deleteAllTestChipOrders, deleteTestChipOrder } = await import('@/lib/chipOrders/cleanup');
 const { applyPayPlusCallback } = await import('@/lib/chipOrders/cardPayment');
 const { readPayPlusTransaction } = await import('@/lib/payplus/client');
@@ -209,15 +209,15 @@ d('chip orders — hourly purge of unpaid orders, and deleting test orders', () 
     expect(await exists(id)).toBe(false);
   });
 
-  it('PayPlus says "nothing charged", yet an order with sessions one lookup cannot cover — more than 25, or one older than its week — is KEPT (unverifiable), run after run; a covered one is deleted', async () => {
+  it('PayPlus says "nothing charged", yet an order with sessions one lookup cannot cover — more than 25, or one older than its two weeks — is KEPT (unverifiable), run after run; a covered one is deleted', async () => {
     const many = await order({ hoursAgo: 50 });
     for (let i = 1; i <= 26; i++) {
       expect(await setCardSession(many, { env: 'production', pageRequestUid: `cleanup-${tag}-many-${String(i).padStart(2, '0')}`, amount: 50 })).toBe(true);
     }
     await sessionsAgo(many, 120);
-    const ancient = await order({ hoursAgo: 24 * 9 });
+    const ancient = await order({ hoursAgo: 24 * 16 });
     expect(await setCardSession(ancient, { env: 'production', pageRequestUid: `cleanup-${tag}-ancient-1`, amount: 50 })).toBe(true);
-    await sessionsAgo(ancient, 8 * 24 * 60);
+    await sessionsAgo(ancient, 15 * 24 * 60);
     const covered = await order({ hoursAgo: 50 });
     expect(await setCardSession(covered, { env: 'production', pageRequestUid: `cleanup-${tag}-covered-1`, amount: 50 })).toBe(true);
     await sessionsAgo(covered, 120);
@@ -228,7 +228,7 @@ d('chip orders — hourly purge of unpaid orders, and deleting test orders', () 
     expect(await exists(many)).toBe(true);
     expect(await exists(ancient)).toBe(true);
     expect(r.skippedUnverifiable).toBeGreaterThanOrEqual(2);
-    // The newest 25 sessions of `many` were asked about — the 26th could not be; the week-old one was not reached at all.
+    // The newest 25 sessions of `many` were asked about — the 26th could not be; the 15-day-old one was not reached at all.
     expect(pp.asked.filter((u) => u.startsWith(`cleanup-${tag}-many-`))).toHaveLength(25);
     expect(pp.asked).not.toContain(`cleanup-${tag}-ancient-1`);
     expect(pp.asked).toContain(`cleanup-${tag}-covered-1`);
@@ -236,6 +236,29 @@ d('chip orders — hourly purge of unpaid orders, and deleting test orders', () 
     expect(await exists(many)).toBe(true);
     expect(await exists(ancient)).toBe(true);
     expect(await statusOf(many)).toBe('pending_payment');
+  });
+
+  it('an order held by hand (purge_hold_until, 02/12/2026) is not purged before its moment — not a candidate, the delete refuses it, the office list says when; past it, the regular purge', async () => {
+    const id = await order({ hoursAgo: 50 });
+    const n = (await pool.query<{ n: number }>(`select order_number as n from public.chip_orders where id = $1`, [id])).rows[0]!.n;
+    expect(await recordCardAttempt(n, { env: 'production', source: 'payplus', kind: 'declined', reason: 'העסקה נדחתה (קוד 004)', statusCode: '4' })).toBe(true);
+    await pool.query(`update public.chip_orders set purge_hold_until = created_at + interval '9 days' where id = $1`, [id]);
+    const hold = (await pool.query<{ t: string }>(`select purge_hold_until::text as t from public.chip_orders where id = $1`, [id])).rows[0]!.t;
+
+    expect((await db.listStaleUnpaidOrders(48)).map((o) => o.id)).not.toContain(id);
+    await purgeUnpaidChipOrders();
+    expect(await exists(id)).toBe(true);
+    expect(await db.deleteChipOrderWithLeases(id, 'unpaid', async () => true)).toBe('not_found');
+    expect(await exists(id)).toBe(true);
+    // The office's list says the held moment, not created + 48h.
+    const listed = (await listFailedPaymentOrders(48)).find((o) => o.order_id === id);
+    expect(listed?.purge_at).toBe(hold);
+
+    // The hold has passed: the regular purge (no sessions — nothing to ask PayPlus).
+    await pool.query(`update public.chip_orders set purge_hold_until = now() - interval '1 minute' where id = $1`, [id]);
+    expect((await db.listStaleUnpaidOrders(48)).map((o) => o.id)).toContain(id);
+    await purgeUnpaidChipOrders();
+    expect(await exists(id)).toBe(false);
   });
 
   it('an APPROVED production charge for an order that no longer exists (the purge deleted it) alerts every active admin — not a log line only; a refused charge, or the sandbox, alerts nobody', async () => {

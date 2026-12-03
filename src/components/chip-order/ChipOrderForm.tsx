@@ -56,8 +56,10 @@
 // and the button stops there. The wallet buttons are live only when the pay
 // button would charge at once (complete, saved, the boxes recorded on the
 // server, nothing in flight); a tap on them before that shows what is missing.
-// A refused charge shows a Hebrew line and leaves everything as typed; an
-// expired session or one out of attempts is reopened from the same button.
+// A refused charge shows a Hebrew line and leaves everything as typed — the
+// card company's refusal (PayPlus's word, through our server) says so and
+// suggests another card. An expired window, or one out of PayPlus's attempts,
+// is renewed by itself (02/12/2026; MAX_AUTO_RENEWALS, then the button).
 // The confirmation screen appears only after the SERVER says the order is
 // paid (it hears it from PayPlus) — never because the SDK said so.
 //
@@ -78,7 +80,7 @@ import {
 } from '@/lib/chipOrders/formErrors';
 import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
 import {
-  CARD_TEXT, cardAmountChangedHint, cardFailureMessage, cardHolderPhone, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
+  CARD_TEXT, cardAmountChangedHint, cardHolderPhone, cardNotChargedReason, cardRefusalLine, consentMissingLine, sdkSaysPageExpired, sdkSaysRefused,
 } from '@/lib/chipOrders/card';
 import { PayPlusCardFields, type CardFieldsEvent, type CardFieldsHandle, type PayMethod } from './PayPlusCardFields';
 import { ApartmentCombo } from './ApartmentCombo';
@@ -172,6 +174,10 @@ const CARD_BUTTON: Partial<Record<CardPhase, string>> = {
  *  the shorter wait of a re-check the customer asked for. */
 const CARD_VERIFY_ROUNDS = 14;
 const CARD_RECHECK_ROUNDS = 4;
+/** Payment windows renewed without a press, per page load (02/12/2026). Each
+ *  window allows PayPlus's own number of failed attempts, and every attempt
+ *  goes to the card company — past this the resident presses for a new one. */
+const MAX_AUTO_RENEWALS = 3;
 /** The automatic save waits this long after the last change. */
 const AUTOSAVE_MS = 900;
 
@@ -294,6 +300,7 @@ function Err({ k, errors }: { k: string; errors: Record<string, string> }) {
 
 export function ChipOrderForm({
   apartments, pricing, termsText, testToken = null, cardPayment = false, receiptByEmail = false, helpWhatsappUrl = null,
+  payNotice = null,
 }: {
   apartments: string[];
   pricing: Pricing;
@@ -309,6 +316,9 @@ export function ChipOrderForm({
   /** "נתקעת בתשלום?" under the pay button (28/11/2026): the wa.me link of the
    *  chip-order settings' number; null = the setting is empty, no line. */
   helpWhatsappUrl?: string | null;
+  /** The office's temporary notice (02/12/2026, /settings), at the top of the
+   *  payment section; null = switched off. */
+  payNotice?: string | null;
 }) {
   const testHeaders: Record<string, string> = testToken ? { [CHIP_ORDER_TEST_HEADER]: testToken } : {};
   const seq = useRef(1);
@@ -356,6 +366,13 @@ export function ChipOrderForm({
   const cardRef = useRef<CardFieldsHandle>(null);
   const cardSection = useRef<HTMLElement>(null);
   const cardDead = useRef<'expired' | 'attempts' | null>(null);
+  /** The issuer's 3-D Secure window opened during the charge in flight. */
+  const secure3dSeen = useRef(false);
+  /** Payment windows this page renewed by itself (02/12/2026) — capped; past
+   *  the cap the button opens the next one. */
+  const autoRenewals = useRef(0);
+  /** A window that expired while the page was hidden: renewed once it is seen. */
+  const renewOnVisible = useRef(false);
   /** The last card charge ended with no answer from the SDK (its re-check keeps that rule). */
   const lastTimedOut = useRef(false);
   const [phase, setPhaseState] = useState<CardPhase>('none');
@@ -451,6 +468,20 @@ export function ChipOrderForm({
   // ── The automatic save (card payment only) ───────────────────────────────
   const autoSave = cardPayment && done === null && detailsValid && dirty && !busy && !saving
     && !PHASE_LOCKED.includes(phase) && failedHash !== hash;
+  // A payment window that expired while the page was hidden: renewed once the
+  // resident comes back to it (02/12/2026) — not every 30 minutes in a tab
+  // nobody looks at.
+  const onPageSeen = useEffectEvent(() => {
+    if (document.visibilityState !== 'visible' || !renewOnVisible.current) return;
+    renewOnVisible.current = false;
+    if (phaseRef.current === 'closed') void renewCard();
+  });
+  useEffect(() => {
+    const listener = () => onPageSeen();
+    document.addEventListener('visibilitychange', listener);
+    return () => document.removeEventListener('visibilitychange', listener);
+  }, []);
+
   const onAutoSave = useEffectEvent(() => { void saveOrder(values, 'auto'); });
   useEffect(() => {
     if (!autoSave) return;
@@ -744,12 +775,16 @@ export function ChipOrderForm({
   }
 
   /** Opens a payment session for the SAVED order and mounts the fields. */
-  async function openCard(order: SavedOrder, opts: { hint?: string | null; fromPress?: boolean; repriced?: boolean }): Promise<void> {
+  async function openCard(
+    order: SavedOrder, opts: { hint?: string | null; fromPress?: boolean; repriced?: boolean; renewal?: boolean },
+  ): Promise<void> {
     setPhase('opening');
     setSession(null);
     setCardNote(opts.hint ?? null);
     setSecure3d(false);
     cardDead.current = null;
+    secure3dSeen.current = false;
+    renewOnVisible.current = false;
     try {
       const { res, data } = await cardApi('session', order.trackingToken);
       if (data.state === 'paid') {
@@ -790,9 +825,12 @@ export function ChipOrderForm({
       const message = (err as Error).message;
       if (opts.fromPress) {
         setCardNote(null);
-        setServerError(message);
+        setServerError(withHelp(message));
       } else {
-        setCardNote(message);
+        // A window renewed by itself that did not open: the server's own words
+        // when it gave them (too many windows, the order closed, the previous
+        // attempt not checkable yet), and the button opens the next one.
+        setCardNote(opts.renewal ? (message === CARD_TEXT.openFailed || message === CARD_TEXT.sdkFailed ? CARD_TEXT.renewFailed : `${message} ${CARD_TEXT.renewFailed}`) : message);
       }
     } finally {
       if (reopenWanted.current) {
@@ -804,11 +842,15 @@ export function ChipOrderForm({
   }
 
   /** "Was it paid?" — asked of OUR server, which hears it from PayPlus. Only
-   *  its "paid" shows the confirmation screen. Returns 'paid', or what the
-   *  last answer said about a charge: 'no' only when PayPlus itself ruled one
-   *  out, 'unknown' otherwise. */
-  async function askPaid(order: SavedOrder, rounds: number): Promise<'paid' | 'no' | 'unknown'> {
+   *  its "paid" shows the confirmation screen. `verdict`: 'paid', or what the
+   *  last answer said about a charge — 'no' only when PayPlus itself ruled one
+   *  out, 'unknown' otherwise. `declined`: the server holds PayPlus's word
+   *  that an attempt of this window was refused by the card company (its
+   *  state 'failed' — 02/12/2026: the page used to ignore it, and showed the
+   *  general line for every issuer decline). */
+  async function askPaid(order: SavedOrder, rounds: number): Promise<{ verdict: 'paid' | 'no' | 'unknown'; declined: boolean }> {
     let charged: 'no' | 'unknown' = 'unknown';
+    let declined = false;
     for (let i = 0; i < rounds; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, 2500));
       try {
@@ -817,8 +859,9 @@ export function ChipOrderForm({
           cardRef.current?.close();
           setSession(null);
           setDone({ orderNumber: order.orderNumber, total: order.total, rows: order.confirmed, trackUrl: order.trackUrl });
-          return 'paid';
+          return { verdict: 'paid', declined: false };
         }
+        if (res.ok && data.state === 'failed') declined = true;
         // Only an answer for which the server asked PayPlus changes the verdict
         // (it asks once per 4 s; the rounds in between keep the last one).
         if (!res.ok || data.looked !== false) charged = res.ok && data.charged === 'no' ? 'no' : 'unknown';
@@ -827,7 +870,35 @@ export function ChipOrderForm({
         charged = 'unknown';
       }
     }
-    return charged;
+    return { verdict: charged, declined };
+  }
+
+  /** A failure on our side (the window, the fields): the help line is named
+   *  when the page shows it. */
+  function withHelp(text: string): string {
+    return helpWhatsappUrl ? `${text}${CARD_TEXT.helpSuffix}` : text;
+  }
+
+  /**
+   * The payment window is dead at PayPlus — out of attempts, or expired — or
+   * an attempt left it unusable (02/12/2026, Ronen: the resident never has to
+   * understand that). A new window opens by itself for the same saved order:
+   * everything typed outside the processor's frames stays, the line above
+   * the button keeps what happened to the attempt, and the line under the
+   * fields says the card is typed again. Past MAX_AUTO_RENEWALS, or when it
+   * cannot open, one button does it ("פתיחת חלון תשלום חדש").
+   */
+  async function renewCard(hint: string = CARD_TEXT.renewed): Promise<void> {
+    const order = savedRef.current;
+    cardRef.current?.close();
+    setSession(null);
+    if (!order || autoRenewals.current >= MAX_AUTO_RENEWALS) {
+      setCardNote(CARD_TEXT.renewFailed);
+      setPhase('closed');
+      return;
+    }
+    autoRenewals.current += 1;
+    await openCard(order, { hint, renewal: true });
   }
 
   /** After a charge that may have gone through: wait for the server's word.
@@ -838,14 +909,20 @@ export function ChipOrderForm({
     setCardNote(null);
     setServerError(null);
     const answer = await askPaid(order, rounds);
-    if (answer === 'paid') return;
-    if (answer === 'no') {
-      // The SDK never answered and PayPlus ruled a charge out: that session is
-      // unusable (disabled or expired at PayPlus without its event) — the
-      // button opens a new one instead of sending into the dead one again.
+    if (answer.verdict === 'paid') return;
+    if (answer.verdict === 'no') {
+      // PayPlus ruled a charge out. Why the attempt failed, when it is known.
+      const why = cardNotChargedReason(answer.declined, secure3dSeen.current);
+      if (why) setServerError(why);
+      // The SDK never answered: that session is unusable (disabled or expired
+      // at PayPlus without its event) — a new one, never the dead one again.
       if (timedOut) cardDead.current ??= 'expired';
-      setCardNote(timedOut ? CARD_TEXT.expired : CARD_TEXT.notCharged);
-      setPhase(cardDead.current || !sessionRef.current ? 'closed' : 'ready');
+      if (cardDead.current || !sessionRef.current) {
+        await renewCard(why ? CARD_TEXT.renewed : CARD_TEXT.renewedNotCharged);
+        return;
+      }
+      setCardNote(why ? null : CARD_TEXT.notCharged);
+      setPhase('ready');
       return;
     }
     setPhase('unverified');
@@ -858,13 +935,12 @@ export function ChipOrderForm({
     // reply this page does not understand → the server is asked first.
     if (sdkSaysPageExpired(reply)) {
       // The page request is gone at PayPlus: one question to the server, then
-      // a new session from the button (the details stay; the card is retyped).
+      // a new window by itself (the details stay; the card is retyped).
       setPhase('verifying');
-      if ((await askPaid(order, 1)) === 'paid') return;
+      if ((await askPaid(order, 1)).verdict === 'paid') return;
       cardDead.current = 'expired';
       setServerError(null);
-      setCardNote(CARD_TEXT.expired);
-      setPhase('closed');
+      await renewCard();
       return;
     }
     lastTimedOut.current = reply === 'timeout';
@@ -872,12 +948,14 @@ export function ChipOrderForm({
     // Refused — and still one question to the server before the button comes
     // back, in case PayPlus holds an approved charge of this order after all.
     setPhase('verifying');
-    if ((await askPaid(order, 1)) === 'paid') return;
+    const asked = await askPaid(order, 1);
+    if (asked.verdict === 'paid') return;
     // Everything typed stays; the order goes on waiting for payment.
-    setServerError(cardFailureMessage(reply, via));
+    setServerError(cardRefusalLine(reply, via, { verdict: asked.verdict, declined: asked.declined }, secure3dSeen.current));
     if (cardDead.current || !sessionRef.current) {
-      setCardNote(cardDead.current === 'expired' ? CARD_TEXT.expired : cardDead.current === 'attempts' ? CARD_TEXT.noAttempts : null);
-      setPhase('closed');
+      // Out of attempts (PayPlus's count) or expired meanwhile: not the
+      // resident's problem — a new window, with the refusal still said above.
+      await renewCard();
     } else {
       setCardNote(null);
       setPhase('ready');
@@ -888,6 +966,7 @@ export function ChipOrderForm({
     setServerError(null);
     setCardNote(null);
     payOrder.current = order;
+    secure3dSeen.current = false;
     setPhase('paying');
     const reply = await cardRef.current?.pay();
     if (reply == null) {
@@ -901,17 +980,29 @@ export function ChipOrderForm({
   function onCardEvent(e: CardFieldsEvent) {
     if (e.type === 'secure3d') {
       setSecure3d(e.open);
+      if (e.open && phaseRef.current === 'paying') secure3dSeen.current = true;
     } else if (e.type === 'dead') {
+      // The window being replaced died while the new one opens: not the new one's.
+      if (phaseRef.current === 'opening') return;
       cardDead.current = e.why;
-      setCardNote(e.why === 'expired' ? CARD_TEXT.expired : CARD_TEXT.noAttempts);
-      // A charge in flight ends with its own result; an idle session closes now.
+      // A charge in flight ends with its own result (settle renews the window
+      // then). An idle window is renewed now, without the attempts or expiry
+      // message (02/12/2026); an expired one waits until the page is seen.
       if (phaseRef.current === 'ready') {
-        setSession(null);
-        setPhase('closed');
+        if (e.why === 'expired' && document.visibilityState === 'hidden') {
+          cardRef.current?.close();
+          setSession(null);
+          setCardNote(null);
+          setPhase('closed');
+          renewOnVisible.current = true;
+        } else {
+          void renewCard();
+        }
       }
     } else if (e.type === 'wallet-start') {
       // Armed only when everything is saved: the charge is for the saved order.
       payOrder.current = savedRef.current;
+      secure3dSeen.current = false;
       setServerError(null);
       setCardNote(CARD_TEXT.walletPaying);
       setPhase('paying');
@@ -955,7 +1046,7 @@ export function ChipOrderForm({
     // the save above recorded them — or, when it says otherwise, nothing is
     // charged and everything typed stays.
     if (!order.consented) {
-      setServerError(CARD_TEXT.consentNotRecorded);
+      setServerError(withHelp(CARD_TEXT.consentNotRecorded));
       return;
     }
     // The button showed another amount than the order was saved at (the price
@@ -1247,6 +1338,7 @@ export function ChipOrderForm({
           <div><b>פרטי תשלום</b><small>מלאו את פרטי הכרטיס כאן. אין צורך לעבור לאתר חיצוני.</small></div>
         </div>
         <div className="cr-cbody">
+          {payNotice && <p className="cr-paynotice" role="note" data-testid="chip-order-pay-notice">{payNotice}</p>}
           {(saving || saved) && (
             <p className="cr-ppinfo cr-ppinfo-first" role="status" data-testid="chip-order-saved">
               {saving || !saved ? CARD_TEXT.saving : (
@@ -1294,7 +1386,7 @@ export function ChipOrderForm({
             )}
           </div>
 
-          {serverError && <div role="alert" className="cr-alert">{serverError}</div>}
+          {serverError && <div role="alert" className="cr-alert" data-testid="chip-order-pay-error">{serverError}</div>}
 
           {upload && (
             <div className="cr-upnote" role="status" data-testid="chip-order-upload">

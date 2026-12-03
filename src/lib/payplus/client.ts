@@ -320,6 +320,13 @@ export interface PayPlusTransaction {
   last4: string | null;
   /** PayPlus's text for a refused charge, when it sends one. */
   statusDescription: string | null;
+  /** The company that issued the card ("MAX", "isracard", "visacal" — PayPlus's
+   *  card_information.issuer_name; 02/12/2026). A name, nothing of the card. */
+  issuer: string | null;
+  /** transaction.secure3D.status — 3-D Secure took part; null when not said. */
+  secure3d: boolean | null;
+  /** PayPlus's time of the transaction, Israel local "YYYY-MM-DD HH:MM:SS". */
+  date: string | null;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
@@ -382,7 +389,23 @@ export function readPayPlusTransaction(payload: unknown): PayPlusTransaction | n
     payments: Number.isFinite(paymentsCount) ? paymentsCount : null,
     last4: four && /^\d{4}$/.test(four) ? four : null,
     statusDescription: str(t.status_description),
+    issuer: issuerName(card.issuer_name),
+    secure3d: typeof obj(t.secure3D).status === 'boolean' ? (obj(t.secure3D).status as boolean) : null,
+    date: localDateTime(t.date),
   };
+}
+
+/** "2026-12-01 18:01:23" — PayPlus's local time as it writes it, or null. */
+function localDateTime(v: unknown): string | null {
+  const s = str(v);
+  return s && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? s : null;
+}
+
+/** An issuer's name as PayPlus spells it — letters, digits, space, dot, dash
+ *  only, at most 40 characters (it is shown to staff). */
+function issuerName(v: unknown): string | null {
+  const s = str(v);
+  return s && /^[\p{L}\p{N} .&'-]{1,40}$/u.test(s) ? s : null;
 }
 
 /** The NAMES of a payload's fields, three levels deep — for a log line that

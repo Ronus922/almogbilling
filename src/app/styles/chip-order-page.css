@@ -431,6 +431,12 @@
   /* ── פרטי תשלום (28/11/2026, ref/chip-order/payment-section-ref.png) ────── */
   .cr-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .cr-ppinfo.cr-ppinfo-first { margin: 0 0 14px; }
+  /* The office's temporary notice (02/12/2026, /settings) — the first line of
+     the payment section, amber like the test strip. */
+  .cr-paynotice {
+    margin: 0 0 14px; border: 1px solid var(--cr-amber-border); background: var(--cr-amber-soft); border-radius: 12px;
+    padding: 10px 14px; font: 700 13.5px/1.55 "Heebo", sans-serif; color: var(--cr-amber-ink);
+  }
   /* The two tabs, radio style. Side by side when both fit (≥150px each), stacked when not. */
   .cr-methods {
     border: 0; margin: 0; padding: 0; min-width: 0;

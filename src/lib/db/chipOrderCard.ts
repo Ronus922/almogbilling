@@ -3,8 +3,9 @@ import { query, queryOne, withTransaction } from '@/lib/db';
 import { writeAuditInTx } from '@/lib/db/audit';
 import { enqueueDocumentInTx } from '@/lib/db/chipOrderDocuments';
 import { israelDate } from '@/lib/morning/documents';
-import { chipOrderDueAt, type ChipOrderStatus } from '@/lib/chipOrders/model';
+import { chipOrderDueAt, type ChipFailedPaymentRow, type ChipOrderStatus } from '@/lib/chipOrders/model';
 import type { CardEnv, CardStatus } from '@/lib/chipOrders/card';
+import { logger } from '@/lib/logger';
 
 // Chip orders — the card payment on the order (migration 20261125130957).
 // The ONE place an order becomes paid by card is recordCardPayment below, and
@@ -353,4 +354,107 @@ export async function recordCardFailure(
     [f.orderNumber, f.env, f.pageRequestUid, reason],
   );
   return (r.rowCount ?? 0) > 0;
+}
+
+// ── Failed attempts (02/12/2026) ───────────────────────────────────────────
+
+export interface CardAttemptInput {
+  env: CardEnv;
+  source: 'payplus' | 'server';
+  kind: 'declined' | 'technical';
+  reason: string;
+  statusCode?: string | null;
+  issuer?: string | null;
+  secure3d?: boolean | null;
+  transactionUid?: string | null;
+  pageRequestUid?: string | null;
+  /** PayPlus's own time of the attempt, Israel local time "YYYY-MM-DD HH:MM:SS"
+   *  (as Transactions/View and the callback write it); null = now. */
+  attemptedAt?: string | null;
+}
+
+/**
+ * One failed card attempt on an order, kept for the office (migration
+ * 20261202184354): what PayPlus reported, or our server failing to open a
+ * window. By order NUMBER and environment, on a web or reception order that
+ * still waits for payment or was paid since (a refusal before the approved
+ * charge stays part of the story). The same PayPlus transaction twice is one
+ * row. Never throws: losing a record must not fail a payment path.
+ */
+export async function recordCardAttempt(orderNumber: number, a: CardAttemptInput): Promise<boolean> {
+  try {
+    const reason = a.reason.replace(/\s+/g, ' ').trim().slice(0, 300) || 'הניסיון נכשל';
+    const r = await query(
+      `insert into public.chip_order_card_attempts
+              (order_id, source, kind, status_code, reason, issuer, secure3d, transaction_uid, page_request_uid, env, attempted_at)
+       select o.id, $3, $4, $5, $6, $7, $8, $9, $10, $2,
+              case when $11::text is null then now()
+                   else least(now(), greatest(now() - interval '7 days', $11::timestamp at time zone 'Asia/Jerusalem')) end
+         from public.chip_orders o
+        where o.order_number = $1 and o.source in ('web', 'reception') and o.is_test = ($2 = 'sandbox')
+          and o.status <> 'rejected'
+       on conflict (transaction_uid) where transaction_uid is not null do nothing`,
+      [
+        orderNumber, a.env, a.source, a.kind, a.statusCode?.slice(0, 20) || null, reason,
+        a.issuer?.slice(0, 40) || null, a.secure3d ?? null,
+        a.transactionUid && a.transactionUid.length >= 8 && a.transactionUid.length <= 80 ? a.transactionUid : null,
+        a.pageRequestUid && a.pageRequestUid.length >= 8 && a.pageRequestUid.length <= 80 ? a.pageRequestUid : null,
+        a.attemptedAt && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(a.attemptedAt) ? a.attemptedAt : null,
+      ],
+    );
+    return (r.rowCount ?? 0) > 0;
+  } catch (e) {
+    logger.warn('[chip-order] card attempt not recorded', { orderNumber, source: a.source, message: (e as Error).name });
+    return false;
+  }
+}
+
+export interface CardAttemptRow {
+  attempted_at: string;
+  source: 'payplus' | 'server';
+  kind: 'declined' | 'technical';
+  status_code: string | null;
+  reason: string;
+  issuer: string | null;
+  secure3d: boolean | null;
+}
+
+/** The failed attempts of one order, oldest first (at most 50). */
+export async function listCardAttempts(orderId: string): Promise<CardAttemptRow[]> {
+  const r = await query<CardAttemptRow>(
+    `select attempted_at::text, source, kind, status_code, reason, issuer, secure3d
+       from public.chip_order_card_attempts where order_id = $1
+      order by attempted_at, created_at limit 50`,
+    [orderId],
+  );
+  return r.rows;
+}
+
+/**
+ * The web orders that still wait for payment after a failed card attempt —
+ * the list above the Orders tab (02/12/2026). Not test orders. Newest attempt
+ * first, at most 100. An order counts once it has a kept attempt, or PayPlus's
+ * last word on it is a refusal (card_status 'failed' — orders refused before
+ * the attempts were kept).
+ */
+export async function listFailedPaymentOrders(ttlHours: number): Promise<ChipFailedPaymentRow[]> {
+  const r = await query<ChipFailedPaymentRow>(
+    `select o.id as order_id, o.order_number, o.created_at::text as created_at,
+            greatest(o.created_at + make_interval(hours => $1::int), o.purge_hold_until)::text as purge_at,
+            o.full_name, o.phone_e164, o.total::float8 as total, o.card_failure_reason as last_reason,
+            (select string_agg(i.apartment_number, ', ' order by i.created_at)
+               from public.chip_order_items i where i.order_id = o.id) as apartments,
+            coalesce((select json_agg(json_build_object('at', a.attempted_at, 'source', a.source, 'reason', a.reason)
+                                      order by a.attempted_at, a.created_at)
+                        from public.chip_order_card_attempts a where a.order_id = o.id), '[]'::json) as attempts
+       from public.chip_orders o
+      where o.status = 'pending_payment' and o.source = 'web' and not o.is_test
+        and (o.card_status = 'failed'
+             or exists (select 1 from public.chip_order_card_attempts a where a.order_id = o.id))
+      order by coalesce((select max(a.attempted_at) from public.chip_order_card_attempts a where a.order_id = o.id),
+                        o.card_failed_at, o.created_at) desc
+      limit 100`,
+    [ttlHours],
+  );
+  return r.rows.map((row) => ({ ...row, total: Number(row.total), attempts: Array.isArray(row.attempts) ? row.attempts : [] }));
 }

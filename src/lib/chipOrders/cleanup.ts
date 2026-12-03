@@ -23,7 +23,7 @@ import { lookupCardPayment, lookupConfigFor } from './cardPayment';
 // later run. An order of the former processor (Grow, removed 26/11/2026) can
 // no longer be checked and is never deleted here. Nor is an order whose
 // sessions one lookup cannot cover (more than PURGE_LOOKUP_MAX_SESSIONS, or one
-// older than the lookup's week): "not charged" on part of its sessions is
+// older than the lookup's two weeks): "not charged" on part of its sessions is
 // never read as "not charged" — it is kept, counted unverifiable. An order
 // whose payment page was opened in the last 45 minutes is not touched at all
 // (that page may still be charged — listStaleUnpaidOrders and the locked
@@ -42,12 +42,14 @@ import { lookupCardPayment, lookupConfigFor } from './cardPayment';
 // its upload. A lease that an order line, a holder line or a chip points at is
 // never deleted, and neither is a file this database has no upload row for.
 
-/** An unpaid order is purged this long after it was created. */
+/** An unpaid order is purged this long after it was created — or, when an
+ *  order is held (chip_orders.purge_hold_until, 02/12/2026), not before that. */
 export const UNPAID_ORDER_TTL_HOURS = 48;
 
-/** Before a purge: every session the order had (no order lives longer than
- *  the TTL plus a run; a week is a generous bound). */
-const PURGE_LOOKUP_MINUTES = 7 * 24 * 60;
+/** Before a purge: every session the order had. No order lives longer than
+ *  the TTL plus a run — or, held by hand (purge_hold_until, 02/12/2026), the
+ *  TTL plus a week: two weeks is a generous bound for both. */
+const PURGE_LOOKUP_MINUTES = 14 * 24 * 60;
 const PURGE_LOOKUP_MAX_SESSIONS = 25;
 
 export interface PurgeResult {
@@ -58,7 +60,7 @@ export interface PurgeResult {
   movedToPaid: number;
   /** The order cannot be checked now (PayPlus of its environment not
    *  configured, an order of the former processor, or sessions one lookup
-   *  cannot cover — more than 25, or older than a week) — kept. */
+   *  cannot cover — more than 25, or older than two weeks) — kept. */
   skippedUnverifiable: number;
   /** PayPlus did not answer (or answered something unreadable) — kept for the next run. */
   skippedLookupError: number;

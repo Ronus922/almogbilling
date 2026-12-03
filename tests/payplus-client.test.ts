@@ -406,6 +406,7 @@ describe('readPayPlusTransaction — a whitelist of fields', () => {
       pageRequestUid: 'ef76432c-769a-43a6-ba7a-6f70272539d8',
       type: 'charge', statusCode: '000', amount: 150, currency: 'ILS',
       approvalNumber: '002341', moreInfo: '1009', payments: 1, last4: '9844', statusDescription: null,
+      issuer: null, secure3d: null, date: '2026-11-25 12:32:52',
     });
     expect(isApprovedCharge(tx)).toBe(true);
   });
@@ -523,6 +524,7 @@ describe('lookupPaymentRequest — the server-side lookup', () => {
     expect(tx).toEqual({
       uid: 'bbbbbbbb-1111-2222-3333-444444444444', pageRequestUid: UID, type: 'charge', statusCode: '000', amount: 50,
       currency: 'ILS', approvalNumber: '0000001A', moreInfo: '1271', payments: 1, last4: '9844', statusDescription: 'ok',
+      issuer: null, secure3d: null, date: '2026-11-25 18:02:00',
     });
     expect(isApprovedCharge(tx)).toBe(true);
     // Nothing else of the card or its holder is carried on.

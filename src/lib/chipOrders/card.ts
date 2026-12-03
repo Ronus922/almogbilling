@@ -55,6 +55,44 @@ export function cardHolderPhone(e164: string | null | undefined): string {
 
 const GENERAL_FAILURE = 'התשלום לא אושר. אפשר לבדוק את פרטי הכרטיס ולנסות שוב, או לנסות כרטיס אחר.';
 
+/** The SDK's reply says nothing this page knows (no field, no code of ours):
+ *  the general line would be shown. */
+export function cardFailureIsGeneral(response: unknown, via: 'card' | 'wallet' = 'card'): boolean {
+  return cardFailureMessage(response, via) === GENERAL_FAILURE;
+}
+
+/** What our server said after an attempt the SDK reported refused: `verdict`
+ *  'no' only when PayPlus itself ruled a charge out in that answer;
+ *  `declined` — PayPlus reported an attempt of the order refused by the card
+ *  company (the status routes' state 'failed'). */
+export interface RefusalAsked {
+  verdict: 'no' | 'unknown';
+  declined: boolean;
+}
+
+/**
+ * The line for a card attempt that did not go through — the public order page
+ * and the reception window alike (02/12/2026). A specific line of the SDK (a
+ * field, a known code) first: it is about THIS attempt. Else PayPlus's report
+ * that the card company refused (with "not charged" only when that same
+ * answer ruled a charge out); else the issuer's 3-D Secure window, when it was
+ * part of the attempt; else the general line.
+ */
+export function cardRefusalLine(
+  reply: unknown, via: 'card' | 'wallet', asked: RefusalAsked, secure3dSeen: boolean,
+): string {
+  if (!cardFailureIsGeneral(reply, via)) return cardFailureMessage(reply, via);
+  if (asked.declined) return asked.verdict === 'no' ? CARD_TEXT.declined : CARD_TEXT.declinedUnconfirmed;
+  if (secure3dSeen) return CARD_TEXT.secure3dFailed;
+  return cardFailureMessage(reply, via);
+}
+
+/** Why a charge with no answer from the SDK failed, once PayPlus ruled a
+ *  charge out — null when nothing more is known than "not charged". */
+export function cardNotChargedReason(declined: boolean, secure3dSeen: boolean): string | null {
+  return declined ? CARD_TEXT.declined : secure3dSeen ? CARD_TEXT.secure3dFailed : null;
+}
+
 // A wallet button (Google Pay / Apple Pay) ends with the same kind of reply,
 // plus two of its own: the SDK's "{apple,google}-pay-not-available", and a
 // sheet the customer closed. Checked first, and only for a wallet reply.
@@ -163,8 +201,27 @@ export const CARD_TEXT = {
   expired: 'חלון התשלום פג תוקף. הכרטיס לא חויב. אפשר לפתוח חלון תשלום חדש.',
   noAttempts: 'מספר ניסיונות התשלום הסתיים. הכרטיס לא חויב. אפשר לפתוח חלון תשלום חדש.',
   secure3d: 'נפתח חלון אימות של חברת האשראי (3D Secure). יש להשלים בו את האימות.',
-  openFailed: 'לא ניתן לפתוח את התשלום כרגע. נסו שוב בעוד כמה דקות.',
-  sdkFailed: 'שדות התשלום לא נטענו. בדקו את החיבור לאינטרנט ונסו שוב.',
+  /** PayPlus itself reports the attempt refused by the card company, AND ruled
+   *  a charge out in that very answer: so it may say "not charged". */
+  declined: 'חברת האשראי לא אישרה את העסקה, והכרטיס לא חויב. אפשר לשלם בכרטיס אחר, או לפנות לחברת האשראי שהנפיקה את הכרטיס.',
+  /** The same, when the server could not ask PayPlus again just then. */
+  declinedUnconfirmed: 'חברת האשראי לא אישרה את העסקה. אפשר לשלם בכרטיס אחר, או לפנות לחברת האשראי שהנפיקה את הכרטיס.',
+  /** The issuer's 3-D Secure window opened during the attempt, and the attempt
+   *  did not go through. No "not charged" here: the SDK alone said so. */
+  secure3dFailed: 'האימות מול חברת האשראי (3D Secure) לא הושלם. אפשר ללחוץ שוב על התשלום ולהשלים את האימות בחלון שייפתח.',
+  /** The payment window was renewed by itself (02/12/2026): the old one ran out
+   *  of attempts or expired. The processor's frames start empty. */
+  renewed: 'שדות הכרטיס נפתחו מחדש — יש להזין שוב את פרטי הכרטיס.',
+  /** …after PayPlus ruled a charge out (an attempt with no answer, an expired window). */
+  renewedNotCharged: 'חברת הסליקה מאשרת שהכרטיס לא חויב. שדות הכרטיס נפתחו מחדש — יש להזין שוב את פרטי הכרטיס.',
+  /** A new window was not opened by itself: the one button that does it.
+   *  (No "not charged": nobody asked PayPlus for this line.) */
+  renewFailed: 'שדות הכרטיס לא נפתחו מחדש. הפרטים שמילאתם נשמרו — לחצו על „פתיחת חלון תשלום חדש”.',
+  openFailed: 'לא ניתן לפתוח את התשלום כרגע, והכרטיס לא חויב. נסו שוב בעוד כמה דקות.',
+  sdkFailed: 'שדות התשלום לא נטענו, והכרטיס לא חויב. בדקו את החיבור לאינטרנט ונסו שוב.',
+  /** After a failure on our side (the window, the fields, the save), when the
+   *  page has the help line under the pay button. */
+  helpSuffix: ' אם זה חוזר על עצמו — כתבו לנו בוואטסאפ, בקישור שמתחת לכפתור התשלום.',
   renew: 'פתיחת חלון תשלום חדש',
   nameRequired: 'נדרש שם בעל הכרטיס, כפי שמופיע על הכרטיס',
   idInvalid: 'מספר תעודת זהות לא תקין',

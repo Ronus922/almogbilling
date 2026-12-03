@@ -178,7 +178,8 @@ const allowLookupAgain = (o: Made) => pool.query(`delete from public.auth_rate_l
 /** A transaction as the lookup reports it (already read by the client). */
 const reported = (o: Made, over: Record<string, unknown> = {}) => ({
   uid: `tx-${RUN}-lk-${o.number}`, pageRequestUid: null, type: 'charge', statusCode: '000', amount: o.total, currency: 'ILS',
-  approvalNumber: '7654321', moreInfo: String(o.number), payments: 1, last4: '9844', statusDescription: null, ...over,
+  approvalNumber: '7654321', moreInfo: String(o.number), payments: 1, last4: '9844', statusDescription: null,
+  issuer: null, secure3d: null, date: null, ...over,
 });
 
 d('chip orders — card payment (PayPlus hosted fields)', () => {
@@ -661,6 +662,73 @@ d('chip orders — card payment (PayPlus hosted fields)', () => {
     expect((await callback(notice(o, session, { uid: `tx-${RUN}-refused`, status: '033', description: 'declined' }))).status).toBe(200);
     expect(await rowOf(o.id)).toMatchObject({ status: 'paid', card_status: 'paid', card_failure_reason: null });
     expect(notifyChipOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('02/12/2026 — every refused attempt is kept for the office: once per PayPlus transaction, with its code, Shva\'s meaning, the issuer and PayPlus\'s own time; a notice that names no session is kept from the notice itself', async () => {
+    const o = await makeOrder({ isTest: true });
+    const session = await sessionOf(o);
+    // PayPlus's local time, an hour ago ("YYYY-MM-DD HH:MM:SS", Israel).
+    const local = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).format(new Date(Date.now() - 3_600_000));
+    const refusal = (n: number, sess: string | null) => {
+      const p = notice(o, sess, { uid: `tx-${RUN}-att-${n}`, status: '004' });
+      return {
+        ...p,
+        transaction: { ...p.transaction, secure3D: { status: false, tracking: null }, date: local },
+        data: { card_information: { ...p.data.card_information, issuer_name: 'MAX' } },
+      };
+    };
+    for (const p of [refusal(1, session), refusal(1, session), refusal(2, session)]) expect((await callback(p)).status).toBe(200);
+    lookupPaymentRequest.mockImplementation(async () => NOTHING);
+    expect((await callback(refusal(3, null))).status).toBe(200);
+    const rows = (await pool.query(
+      `select source, kind, status_code, reason, issuer, secure3d, transaction_uid, env,
+              to_char(attempted_at at time zone 'Asia/Jerusalem', 'YYYY-MM-DD HH24:MI:SS') as local
+         from public.chip_order_card_attempts where order_id = $1 order by transaction_uid`,
+      [o.id],
+    )).rows;
+    expect(rows.map((r) => r.transaction_uid)).toEqual([`tx-${RUN}-att-1`, `tx-${RUN}-att-2`, `tx-${RUN}-att-3`]);
+    expect(rows[0]).toMatchObject({ source: 'payplus', kind: 'declined', status_code: '004', issuer: 'MAX', secure3d: false, env: 'sandbox', local });
+    expect(rows[0].reason).toBe('נדחה על ידי חברת האשראי (קוד 004 — סירוב) · כרטיס של MAX');
+    // Nothing of the card is kept.
+    expect(JSON.stringify(rows)).not.toMatch(/9844|532614|000000018/);
+    // The order itself keeps waiting, its last refusal as before.
+    expect(await rowOf(o.id)).toMatchObject({ status: 'pending_payment', card_status: 'failed' });
+  });
+
+  it('02/12/2026 — PayPlus failing to open a payment window is kept as our technical failure; the Orders tab lists a REAL order waiting after a failed attempt (phone, apartment, every attempt, when it is purged) — not a test order, and not once it is paid', async () => {
+    const card = await import('@/lib/db/chipOrderCard');
+    const { PayPlusApiError } = await import('@/lib/payplus/client');
+    const t = await makeOrder({ isTest: true });
+    createHostedFieldsSession.mockRejectedValueOnce(new PayPlusApiError('/PaymentPages/generateLink', 0, 'no reply from PayPlus (TimeoutError)'));
+    const res = await openSession(t);
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { message: string }).message).toContain('הכרטיס לא חויב');
+    const tech = (await pool.query(`select source, kind, reason, transaction_uid from public.chip_order_card_attempts where order_id = $1`, [t.id])).rows;
+    expect(tech).toEqual([{ source: 'server', kind: 'technical', reason: expect.stringContaining('PayPlus לא ענה'), transaction_uid: null }]);
+
+    const real = await makeOrder({ isTest: false });
+    expect(await card.recordCardAttempt(real.number, { env: 'production', source: 'payplus', kind: 'declined', reason: 'נדחה (קוד 003)', transactionUid: `tx-${RUN}-real-1` })).toBe(true);
+    // The same transaction again — one row; another environment never touches a real order.
+    expect(await card.recordCardAttempt(real.number, { env: 'production', source: 'payplus', kind: 'declined', reason: 'נדחה (קוד 003)', transactionUid: `tx-${RUN}-real-1` })).toBe(false);
+    expect(await card.recordCardAttempt(real.number, { env: 'sandbox', source: 'payplus', kind: 'declined', reason: 'x', transactionUid: `tx-${RUN}-real-2` })).toBe(false);
+    const listed = (await card.listFailedPaymentOrders(48)).filter((r) => r.order_id === real.id || r.order_id === t.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ order_number: real.number, phone_e164: PHONE, apartments: APT, total: real.total });
+    expect(listed[0]!.attempts).toEqual([expect.objectContaining({ source: 'payplus', reason: 'נדחה (קוד 003)' })]);
+    expect(new Date(listed[0]!.purge_at).getTime() - new Date(listed[0]!.created_at).getTime()).toBe(48 * 3_600_000);
+
+    // Paid since (by card, as the callback would record it): off the list.
+    await pool.query(
+      `update public.chip_orders
+          set status = 'paid', paid_at = now(), card_provider = 'payplus', card_env = 'production', card_status = 'paid',
+              card_page_request_uid = $2, card_session_at = now(), card_transaction_uid = $3, card_paid_at = now(),
+              card_paid_amount = total, card_failure_reason = null, card_failed_at = null
+        where id = $1`,
+      [real.id, `${RUN}-pr-real-paid`, `tx-${RUN}-real-paid`],
+    );
+    expect((await card.listFailedPaymentOrders(48)).some((r) => r.order_id === real.id)).toBe(false);
   });
 
   it('a SECOND approved charge on a paid order pays nothing again: one message, one anomaly row', async () => {

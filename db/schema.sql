@@ -3,7 +3,6 @@
 --
 
 
-
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
@@ -1846,6 +1845,42 @@ COMMENT ON TABLE public.chip_lease_uploads IS 'One row per lease file that the i
 
 
 --
+-- Name: chip_order_card_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.chip_order_card_attempts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    order_id uuid NOT NULL,
+    source text NOT NULL,
+    kind text NOT NULL,
+    status_code text,
+    reason text NOT NULL,
+    issuer text,
+    secure3d boolean,
+    transaction_uid text,
+    page_request_uid text,
+    env text NOT NULL,
+    attempted_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chip_order_card_attempts_env_check CHECK ((env = ANY (ARRAY['sandbox'::text, 'production'::text]))),
+    CONSTRAINT chip_order_card_attempts_issuer_check CHECK (((issuer IS NULL) OR ((length(issuer) >= 1) AND (length(issuer) <= 40)))),
+    CONSTRAINT chip_order_card_attempts_kind_check CHECK ((kind = ANY (ARRAY['declined'::text, 'technical'::text]))),
+    CONSTRAINT chip_order_card_attempts_page_request_uid_check CHECK (((page_request_uid IS NULL) OR ((length(page_request_uid) >= 8) AND (length(page_request_uid) <= 80)))),
+    CONSTRAINT chip_order_card_attempts_reason_check CHECK (((length(reason) >= 1) AND (length(reason) <= 300))),
+    CONSTRAINT chip_order_card_attempts_source_check CHECK ((source = ANY (ARRAY['payplus'::text, 'server'::text]))),
+    CONSTRAINT chip_order_card_attempts_status_code_check CHECK (((status_code IS NULL) OR ((length(status_code) >= 1) AND (length(status_code) <= 20)))),
+    CONSTRAINT chip_order_card_attempts_transaction_uid_check CHECK (((transaction_uid IS NULL) OR ((length(transaction_uid) >= 8) AND (length(transaction_uid) <= 80))))
+);
+
+
+--
+-- Name: TABLE chip_order_card_attempts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.chip_order_card_attempts IS 'Every failed card attempt of a chip order (02/12/2026): what PayPlus reported, or our server failing to open a payment window. Shown to staff; never card data.';
+
+
+--
 -- Name: chip_order_card_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2143,6 +2178,7 @@ CREATE TABLE public.chip_orders (
     delivery_note_at timestamp with time zone,
     terms_accepted_at timestamp with time zone,
     short_code text DEFAULT public.chip_order_new_short_code() NOT NULL,
+    purge_hold_until timestamp with time zone,
     CONSTRAINT chip_orders_address_check CHECK ((((source = 'reception'::text) AND (address IS NULL)) OR ((address IS NOT NULL) AND ((length(btrim(address)) >= 2) AND (length(btrim(address)) <= 300))))),
     CONSTRAINT chip_orders_address_city_check CHECK (((address_city IS NULL) OR ((length(btrim(address_city)) >= 2) AND (length(btrim(address_city)) <= 100)))),
     CONSTRAINT chip_orders_address_street_check CHECK (((address_street IS NULL) OR ((length(btrim(address_street)) >= 2) AND (length(btrim(address_street)) <= 200)))),
@@ -2352,6 +2388,13 @@ COMMENT ON COLUMN public.chip_orders.delivery_note IS 'הערת מסירה — w
 --
 
 COMMENT ON COLUMN public.chip_orders.short_code IS 'The short tracking code (29/11/2026): https://<site>/t/<short_code> opens the public tracking page, read only. 10 characters, no look-alikes, unique, made by chip_order_new_short_code() as the default. Not a payment credential — the payment routes take tracking_token only.';
+
+
+--
+-- Name: COLUMN chip_orders.purge_hold_until; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.chip_orders.purge_hold_until IS 'An unpaid order is not purged before this moment (02/12/2026); NULL = 48 hours after created_at only.';
 
 
 --
@@ -5290,6 +5333,14 @@ ALTER TABLE ONLY public.chip_lease_uploads
 
 
 --
+-- Name: chip_order_card_attempts chip_order_card_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chip_order_card_attempts
+    ADD CONSTRAINT chip_order_card_attempts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: chip_order_card_sessions chip_order_card_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6428,6 +6479,20 @@ CREATE INDEX chip_events_chip_idx ON public.chip_events USING btree (chip_id, cr
 --
 
 CREATE INDEX chip_lease_uploads_uploaded_at_idx ON public.chip_lease_uploads USING btree (uploaded_at);
+
+
+--
+-- Name: chip_order_card_attempts_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX chip_order_card_attempts_order_idx ON public.chip_order_card_attempts USING btree (order_id, attempted_at);
+
+
+--
+-- Name: chip_order_card_attempts_tx_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX chip_order_card_attempts_tx_uniq ON public.chip_order_card_attempts USING btree (transaction_uid) WHERE (transaction_uid IS NOT NULL);
 
 
 --
@@ -8244,6 +8309,14 @@ ALTER TABLE ONLY public.chip_lease_uploads
 
 
 --
+-- Name: chip_order_card_attempts chip_order_card_attempts_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.chip_order_card_attempts
+    ADD CONSTRAINT chip_order_card_attempts_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.chip_orders(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chip_order_card_sessions chip_order_card_sessions_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9544,7 +9617,6 @@ ALTER TABLE ONLY public.whatsapp_templates
 --
 
 
-
 --
 -- Dbmate schema migrations
 --
@@ -9708,5 +9780,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261127130538'),
     ('20261128174125'),
     ('20261129085000'),
-    ('20261129090000')
+    ('20261129090000'),
+    ('20261202184354'),
+    ('20261202202216')
 ;
