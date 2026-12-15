@@ -185,7 +185,12 @@ export const NAV_CATEGORIES: NavCategory[] = [
     items: [
       { label: 'סריקת כניסה', icon: ItemScan, href: '/visitors', visible: (role) => canViewVisitors(role) },
       { label: 'מסירת צ׳יפים', icon: ItemHandover, href: '/chip-pickup', visible: (role) => canHandOverChips(role) },
-      { label: 'צ׳יפים', icon: ItemArchive, href: '/chips', module: 'chips' },
+      // chips:view — or (15/12/2026) the clerk's chips_orders_create:view, for
+      // whom the page is the Orders list and "הזמנה חדשה" only.
+      {
+        label: 'צ׳יפים', icon: ItemArchive, href: '/chips',
+        visible: (_role, can) => can('chips', 'view') || can('chips_orders_create', 'view'),
+      },
     ],
   },
   // Pinned to the bottom of the rail (next to "יציאה"), gated by the `settings` module.

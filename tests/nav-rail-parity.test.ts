@@ -16,6 +16,9 @@ import { PURCHASING_MODULES } from '@/lib/purchasing/access';
 // 25/11/2026 (Ronen): "מסירת צ׳יפים" (/chip-pickup) — a NEW item of "אבטחה", the guard's pickup
 // screen, gated by role (CHIP_PICKUP_ROLES) exactly like the visitor scan. It is listed in OLD so
 // the item-by-item comparison keeps covering every item of the menu.
+// 15/12/2026 (Ronen, P2): "צ׳יפים" (/chips) is also reached by a clerk who holds only the new
+// order-only key (chips_orders_create:view) — her page is the Orders list and "הזמנה חדשה". The
+// gate moved from `module: 'chips'` to that OR; for everyone else it is still chips:view.
 
 type Can = (module: string, action: Action) => boolean;
 interface OldItem {
@@ -34,7 +37,7 @@ const OLD: OldItem[] = [
   { href: '/messages', module: 'whatsapp_chat' },
   { href: '/chat', module: 'internal_chat' },
   { href: '/suppliers', module: 'suppliers' },
-  { href: '/chips', module: 'chips' },
+  { href: '/chips', visible: (_role, can) => can('chips', 'view') || can('chips_orders_create', 'view') },
   { href: '/parking', module: 'parking' },
   { href: '/documents', module: 'documents' },
   { href: '/issues', module: 'issues' },

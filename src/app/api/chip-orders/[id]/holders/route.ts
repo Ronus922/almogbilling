@@ -1,10 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { requirePermission, type Actor } from '@/lib/auth/actor';
 import { hasPermission } from '@/lib/permissions/check';
 import { authErrorResponse } from '@/lib/auth/apiGuard';
 import { parseJsonBody } from '@/lib/http/body';
 import { chipOrderWindowSaveSchema } from '@/lib/validation/requests';
-import { saveChipOrderWindow, WindowChipConflictError, WindowInputError } from '@/lib/db/chipOrderWindow';
+import { saveChipOrderWindow, StaffIssueError, WindowChipConflictError, WindowInputError } from '@/lib/db/chipOrderWindow';
+import { notifyChipOrder } from '@/lib/chipOrders/notify';
+import { CHIP_PICKUP_REQUIRED, staffOrderCountReason } from '@/lib/chipOrders/staffOrder';
 import { ReceptionError } from '@/lib/db/chipReception';
 import { getChipOrderSettings } from '@/lib/db/appSettings';
 import { formatIlsAfter } from '@/lib/chipOrders/model';
@@ -67,13 +69,38 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
         // chips_orders_manage:edit — the writers of mayWriteChipNote('guard').
         guardNote: body.data.guard_note,
         extraPayment: body.data.extra_payment ?? null,
+        // The completion of an office order (15/12/2026, B7 / C1).
+        pickup: body.data.pickup ?? null,
       },
       { id: actor.id, name: actor.full_name ?? actor.username },
       unitPrice,
     );
     if (!res) return NextResponse.json({ error: 'not_found' }, { status: 404 });
+    // "מוכן לאיסוף" at the completion of an office order (C3): the message a
+    // web order gets when it is marked ready, once the save committed.
+    if (res.completed === 'ready') after(() => notifyChipOrder(id, 'ready'));
     return NextResponse.json({ ok: true, ...res }, { status: res.issued > 0 ? 201 : 200 });
   } catch (err) {
+    // The completion of an office order (15/12/2026) — nothing was saved.
+    if (err instanceof StaffIssueError) {
+      switch (err.code) {
+        case 'count_mismatch':
+          return NextResponse.json(
+            {
+              error: staffOrderCountReason(err.entered ?? 0, err.expected ?? 0) ?? 'מספר הצ׳יפים אינו הכמות שהוזמנה',
+              code: err.code, expected: err.expected, entered: err.entered,
+            },
+            { status: 400 },
+          );
+        case 'pickup_required':
+          return NextResponse.json({ error: CHIP_PICKUP_REQUIRED, code: err.code }, { status: 400 });
+        case 'not_awaiting_issue':
+          return NextResponse.json(
+            { error: 'ההזמנה כבר הונפקה (או שאינה הזמנת משרד) — החלון נטען מחדש', code: err.code },
+            { status: 409 },
+          );
+      }
+    }
     // The extra chips of the save (beyond what was paid online) — nothing was saved.
     if (err instanceof ReceptionError) {
       switch (err.code) {

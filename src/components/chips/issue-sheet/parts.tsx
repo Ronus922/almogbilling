@@ -57,12 +57,16 @@ const MarkIco = () => <Ico size={20}><path d="M14 4.1 12 6M5.1 8 2.8 10.3a3 3 0 
 
 export function IssueSheetFrame({
   open, onRequestClose, closeDisabled, footer, children,
+  title = 'הנפקת צ׳יפ', subtitle = 'דירה אחת · כמה בעלי צ׳יפ · לכל אחד הצ׳יפים שלו',
 }: {
   open: boolean;
   onRequestClose: () => void;
   closeDisabled?: boolean;
   footer: ReactNode;
   children: ReactNode;
+  /** The header (15/12/2026: the form "הזמנה חדשה" uses the same frame). */
+  title?: string;
+  subtitle?: string;
 }) {
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!o) onRequestClose(); }}>
@@ -78,8 +82,8 @@ export function IssueSheetFrame({
         <header className="ci-head">
           <span className="ci-mic"><MarkIco /></span>
           <div className="min-w-0 flex-1">
-            <SheetTitle className="m-0 text-[19px] leading-[normal] font-extrabold text-white">הנפקת צ׳יפ</SheetTitle>
-            <p>דירה אחת · כמה בעלי צ׳יפ · לכל אחד הצ׳יפים שלו</p>
+            <SheetTitle className="m-0 text-[19px] leading-[normal] font-extrabold text-white">{title}</SheetTitle>
+            <p>{subtitle}</p>
           </div>
           <button type="button" className="ci-close" aria-label="סגירה" title="סגירה" disabled={closeDisabled} onClick={onRequestClose}>
             <Ico size={16} sw={2.2} join={false}><path d="M18 6 6 18M6 6l12 12" /></Ico>
@@ -92,12 +96,14 @@ export function IssueSheetFrame({
   );
 }
 
-export function IssueSheetFooter({ onSave, saveDisabled, saving, onClose, closeDisabled }: {
+export function IssueSheetFooter({ onSave, saveDisabled, saving, onClose, closeDisabled, saveLabel = 'שמור שינויים' }: {
   onSave: () => void;
   saveDisabled: boolean;
   saving: boolean;
   onClose: () => void;
   closeDisabled?: boolean;
+  /** The primary button's words (15/12/2026: "צור הזמנה" in "הזמנה חדשה"). */
+  saveLabel?: string;
 }) {
   // The reference's order: "סגור" first, the footer packs to the end — so
   // "שמור שינויים" sits at the left edge and "סגור" right beside it.
@@ -106,7 +112,7 @@ export function IssueSheetFooter({ onSave, saveDisabled, saving, onClose, closeD
       <button type="button" className="ci-cancel" onClick={onClose} disabled={closeDisabled} data-testid="chip-issue-close">סגור</button>
       <button type="button" className="ci-save" onClick={onSave} disabled={saveDisabled} data-testid="chip-issue-save">
         {saving ? <Loader2 className="ci-spin h-4 w-4" /> : <SaveIco />}
-        {saving ? 'שומר…' : 'שמור שינויים'}
+        {saving ? 'שומר…' : saveLabel}
       </button>
     </>
   );

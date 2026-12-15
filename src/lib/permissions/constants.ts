@@ -116,6 +116,17 @@ export const MODULES: ModuleMeta[] = [
   // denied), exactly like `finance` / `portal_*`, so no user_permissions rows
   // are seeded. An admin may grant it per user later.
   { key: 'chips_orders_manage', label: 'הזמנות צ׳יפים',     group: 'admin' },
+  // Chip orders — create only ("הזמנת משרד", 15/12/2026, Ronen P2): the
+  // narrower permission of a clerk who takes a resident's payment (cash, or a
+  // Bllink payment the resident already made) and leaves the order for a
+  // manager. `view` = the Orders list of /chips; `edit` = "הזמנה חדשה". It
+  // grants NOTHING else: no chip numbers, no issuing, no "מוכן לאיסוף" / "נאסף"
+  // — every one of those routes keeps its own guard (chips:edit /
+  // chips_orders_manage:edit / the pickup roles), which this key never passes.
+  // Denied by default for every matrix role (no row = denied); NOT granted to
+  // any user or role here — the owner grants it per user (P3), in the
+  // permission matrix of /settings/users.
+  { key: 'chips_orders_create', label: 'יצירת הזמנות צ׳יפים', group: 'admin' },
 ];
 
 export const SUPER_ADMIN_ONLY: readonly string[] = ['users_management', 'roles_management'];
@@ -206,6 +217,7 @@ export const DEFAULT_MANAGER: ModulePermission[] = [
   noPerm('purchasing_requests'),
   noPerm('purchasing_orders'),
   noPerm('chips_orders_manage'),
+  noPerm('chips_orders_create'),
 ];
 
 // Viewer defaults — read-only access to the DEBTORS SCREEN (dashboard) ONLY.
@@ -247,6 +259,7 @@ export const DEFAULT_VIEWER: ModulePermission[] = [
   noPerm('purchasing_requests'),
   noPerm('purchasing_orders'),
   noPerm('chips_orders_manage'),
+  noPerm('chips_orders_create'),
 ];
 
 // Field-worker defaults (cleaner + maintenance) — tasks + issues only, view+edit.
@@ -287,6 +300,7 @@ export const DEFAULT_WORKER: ModulePermission[] = [
   noPerm('purchasing_requests'),
   noPerm('purchasing_orders'),
   noPerm('chips_orders_manage'),
+  noPerm('chips_orders_create'),
 ];
 
 // ── Role classification ──────────────────────────────────────────────────────

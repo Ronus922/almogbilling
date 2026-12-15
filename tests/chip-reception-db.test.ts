@@ -136,7 +136,7 @@ d('issuing a chip at the reception, on the DB', () => {
       },
       {
         orderer: { name: 'משלם בדיקה', phone: '0539322229', email: 'pay@example.test', street: 'הרצל 5', city: 'חיפה', zip: '3303105' },
-        payment: { method: 'cash', amount: 200 },
+        payment: { method: 'cash', amount: 200 }, pickup: 'collected',
       },
       PRICE,
       admin,
@@ -213,7 +213,7 @@ d('issuing a chip at the reception, on the DB', () => {
     ]);
     expect(trail[1]!.metadata).toEqual({
       source: 'reception', contact_id: ids.paid, apartment_number: apt.paid, chips: 4, unit_price: PRICE,
-      order_number: res.order!.order_number, method: 'cash', amount: 200,
+      order_number: res.order!.order_number, method: 'cash', amount: 200, pickup: 'collected',
     });
     expect(JSON.stringify(trail)).not.toMatch(/משלם|אורח|שוכר|0539322/);
 
@@ -340,14 +340,14 @@ d('issuing a chip at the reception, on the DB', () => {
     const group = { resident_role: 'other' as const, holder_name: 'סכום שגוי', chip_type: 'physical' as const, numbers: [num(21), num(22)] };
     await expect(reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [group] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 150 } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 150 }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ code: 'amount_mismatch', expectedAmount: 100 });
     // The price went up while the window was open: the old sum is not the sum any more.
     await expect(reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [group] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 100 } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 100 }, pickup: 'collected' },
       70,
       admin,
     )).rejects.toMatchObject({ code: 'amount_mismatch', expectedAmount: 140 });
@@ -358,7 +358,7 @@ d('issuing a chip at the reception, on the DB', () => {
   it('a save that costs nothing cannot be "paid"; more chips than one order line holds cannot either; a one-letter name makes no order', async () => {
     await expect(reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [{ resident_role: 'other', holder_name: 'חינם בטעות', chip_type: 'physical', numbers: [num(23)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 0 } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 0 }, pickup: 'collected' },
       0,
       admin,
     )).rejects.toMatchObject({ code: 'nothing_to_charge' });
@@ -372,14 +372,14 @@ d('issuing a chip at the reception, on the DB', () => {
           { resident_role: 'other', holder_name: 'הרבה צ׳יפים', chip_type: 'app', numbers: many.map((n) => `${n}A`), block: 0 },
         ],
       },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 52 * PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 52 * PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ code: 'too_many_chips' });
 
     await expect(reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [{ resident_role: 'other', holder_name: 'א', chip_type: 'physical', numbers: [num(24)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ code: 'name_too_short' });
@@ -394,7 +394,7 @@ d('issuing a chip at the reception, on the DB', () => {
         contact_id: ids.edge!,
         groups: [{ resident_role: 'other', holder_name: 'מספר תפוס', chip_type: 'physical', numbers: [num(25), num(1)] }], // num(1) is active on another apartment
       },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 100 } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 100 }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ name: 'ChipNumberTakenError', chipNumber: num(1), groupIndex: 0 });
@@ -420,7 +420,7 @@ d('issuing a chip at the reception, on the DB', () => {
           { resident_role: 'other', holder_name: 'שני בבלוק', holder_phone: '0539322502', chip_type: 'physical', numbers: [num(42)], block: 7 },
         ],
       },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 3 * PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'bank_transfer', amount: 3 * PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );
@@ -446,7 +446,7 @@ d('issuing a chip at the reception, on the DB', () => {
           { resident_role: 'other', holder_name: 'ב', chip_type: 'physical', numbers: [num(44)], block: 1 },
         ],
       },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 2 * PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 2 * PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ code: 'name_too_short' });
@@ -455,7 +455,7 @@ d('issuing a chip at the reception, on the DB', () => {
   it('a name longer than an order stores is refused with a reason — never a failed insert; a registry phone the tables would refuse is left out', async () => {
     await expect(reception.saveReceptionWindow(
       { contact_id: ids.web!, groups: [{ resident_role: 'other', holder_name: 'א'.repeat(121), chip_type: 'physical', numbers: [num(45)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     )).rejects.toMatchObject({ code: 'name_too_long' });
@@ -464,7 +464,7 @@ d('issuing a chip at the reception, on the DB', () => {
     await pool.query(`update public.contacts set tenant_phone = '12' where id = $1`, [ids.web]);
     const res = await reception.saveReceptionWindow(
       { contact_id: ids.web!, groups: [{ resident_role: 'tenant', chip_type: 'physical', numbers: [num(46)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );
@@ -511,7 +511,7 @@ d('issuing a chip at the reception, on the DB', () => {
   it('an orderer who left nothing: the order takes the first chip holder\'s name, and has no phone, email or address', async () => {
     const res = await reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [{ resident_role: 'owner', chip_type: 'physical', numbers: [num(30)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );
@@ -529,7 +529,7 @@ d('issuing a chip at the reception, on the DB', () => {
     expect(street).toHaveLength(200);
     const res = await reception.saveReceptionWindow(
       { contact_id: ids.edge!, groups: [{ resident_role: 'other', holder_name: 'כתובת ארוכה', chip_type: 'physical', numbers: [num(31)] }] },
-      { orderer: { ...EMPTY_RECEPTION_ORDERER, street, city, zip: '3303105' }, payment: { method: 'bank_transfer', amount: PRICE } },
+      { orderer: { ...EMPTY_RECEPTION_ORDERER, street, city, zip: '3303105' }, payment: { method: 'bank_transfer', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );

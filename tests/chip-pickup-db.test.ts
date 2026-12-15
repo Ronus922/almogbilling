@@ -274,7 +274,7 @@ d('the guard\'s pickup screen, on the DB and through its routes', () => {
     // An order of the reception: collected the moment it is made.
     const r = await saveReceptionWindow(
       { contact_id: made.contacts[APT(9)]!, groups: [{ resident_role: 'other', holder_name: 'שולם בקבלה', chip_type: 'physical', numbers: [num(17)] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 50 } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: 50 }, pickup: 'collected' },
       50,
       actor('admin'),
     );

@@ -50,6 +50,11 @@
 //     web order and its total never change. Extra chips that were paid at the
 //     reception show in the person's block, tagged, and are not part of the
 //     order's count.
+//   · AN OFFICE ORDER (15/12/2026, sections B7 / C1) — placed by staff, paid in
+//     cash or in Bllink, waiting in `paid` for its chips. Its save COMPLETES it:
+//     exactly the ordered quantity (no fewer, no extras), and "סיום ההנפקה" —
+//     "נאסף" or "מוכן לאיסוף", no default — instead of "מוכן לאיסוף" as a step
+//     of its own. The server checks both again (saveChipOrderWindow).
 
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -75,12 +80,16 @@ import {
 import type { ChipResidentRole, ChipType, ContactResidents } from '@/lib/types/chips';
 import { HolderRegistryButton } from '../ChipOrderSection';
 import {
-  AlertIco, AmberNote, ChipAllocation, DiscardDialog, HolderBlock, IssueSheetFrame, IssueSheetFooter, PlusIco, ROLE_SHORT, RoleSegment,
+  AlertIco, AmberNote, CheckIco, ChipAllocation, DiscardDialog, HolderBlock, IssueSheetFrame, IssueSheetFooter, PlusIco, ROLE_SHORT, RoleSegment,
   Section, UsersIco, WalletIco, useChipQuickActions, type PendingChip,
 } from './parts';
 import { OrderTransaction } from './OrderTransaction';
-import { ReceptionPayment } from './reception';
+import { PickupChoice, ReceptionPayment } from './reception';
 import type { IssueChipSheetProps } from '../IssueChipSheet';
+import { STORED_PAYMENT_LABEL } from '@/lib/chipOrders/reception';
+import {
+  CHIP_PICKUP_LABEL, CHIP_PICKUP_REQUIRED, staffOrderAwaitingIssue, staffOrderCountReason, type ChipPickupChoice,
+} from '@/lib/chipOrders/staffOrder';
 
 const DATE_ONLY = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric' });
 /** New numbers of one block in one save — the request bound of the server
@@ -184,6 +193,8 @@ export function OrderIssueSheet({
   const [pricingTick, setPricingTick] = useState(0);
   const [method, setMethod] = useState<ReceptionPaymentMethod | null>(null);
   const [confirmedAmount, setConfirmedAmount] = useState<number | null>(null);
+  /** The completion of an office order (15/12/2026): "נאסף" / "מוכן לאיסוף". */
+  const [pickup, setPickup] = useState<ChipPickupChoice | null>(null);
   /** Only the newest load of the order may land (a reload after an immediate
    *  action must never overwrite the reload that follows a save). */
   const loadSeq = useRef(0);
@@ -217,6 +228,7 @@ export function OrderIssueSheet({
     setPricing(null);
     setMethod(null);
     setConfirmedAmount(null);
+    setPickup(null);
   }, [open]);
 
   // The price per chip — loaded when the window opens, and again after the
@@ -253,6 +265,7 @@ export function OrderIssueSheet({
       setDirty(false);
       setMethod(null);
       setConfirmedAmount(null);
+      setPickup(null);
     }
     setBlocks((prev) => {
       const hidden = fresh ? [] : removedRef.current;
@@ -378,7 +391,16 @@ export function OrderIssueSheet({
   const methodNow = receptionMethodInForce({ method, amount: extraAmount, confirmedAmount });
   const payReason = receptionPaymentReason({ newChips: extraChips, method, amount: extraAmount, confirmedAmount, what: 'extra' });
 
-  const canSubmit = !!win && !closed && changes > 0 && blocksValid && idle && canEditOrders && payReason === null;
+  // ── The completion of an office order (15/12/2026, B7 / C1) ─────────────
+  // Its save holds EXACTLY what it still waits for (no fewer, no extras) and
+  // ends with "נאסף" / "מוכן לאיסוף" — the server checks both again.
+  const completing = !!win && staffOrderAwaitingIssue(win.order);
+  const completionQty = items.reduce((sum, i) => sum + Math.max(0, i.chips_count - i.chips_linked), 0);
+  const countReason = completing ? staffOrderCountReason(totalPending, completionQty) : null;
+  const pickupReason = completing && pickup === null ? CHIP_PICKUP_REQUIRED : null;
+
+  const canSubmit = !!win && !closed && changes > 0 && blocksValid && idle && canEditOrders && payReason === null
+    && countReason === null && pickupReason === null;
 
   // ── "מוכן לאיסוף" in one click ───────────────────────────────────────────
   // The order may be marked ready once EVERY apartment line is covered — the
@@ -403,12 +425,15 @@ export function OrderIssueSheet({
   }, 0);
   /** Why "מוכן לאיסוף" cannot be pressed now (shown under the buttons); null = it can. */
   const readyReason = !assigning ? null
+    // An office order is not marked ready as a step of its own: its completion
+    // ends with "נאסף" / "מוכן לאיסוף" (15/12/2026).
+    : completing ? 'הזמנת משרד: בסיום ההנפקה בוחרים „נאסף” או „מוכן לאיסוף” — בסעיף „סיום ההנפקה”'
     : refused ? 'יש להסיר או להחליף את מספר הצ׳יפ התפוס שמסומן באדום'
     : missing > 0 ? `יש לשייך את כל הצ׳יפים שהוזמנו — ${missingChipsText(missing)}`
     : !blocksValid ? 'יש לתקן את הפרטים המסומנים באדום בבעלי הצ׳יפ'
     : payReason !== null ? payReason
     : null;
-  const canReady = assigning && readyReason === null && idle && canEditOrders;
+  const canReady = assigning && !completing && readyReason === null && idle && canEditOrders;
 
   // ── ESC layering ─────────────────────────────────────────────────────────
 
@@ -501,6 +526,8 @@ export function OrderIssueSheet({
           ...(extraChips > 0 && methodNow
             ? { extra_payment: { method: methodNow, amount: RECEPTION_CONFIRMED_METHODS.includes(methodNow) ? extraAmount ?? 0 : 0 } }
             : {}),
+          // The completion of an office order: how it ends.
+          ...(completing && pickup ? { pickup } : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -519,6 +546,8 @@ export function OrderIssueSheet({
           setPricingTick((t) => t + 1);
           reload();
         }
+        // The office order was completed elsewhere meanwhile: load it as stored.
+        if (data.code === 'not_awaiting_issue') reload();
         if (res.status === 409 && data.chip_number) {
           const b = typeof data.holder_index === 'number' ? sent[data.holder_index] : undefined;
           if (b) {
@@ -567,9 +596,17 @@ export function OrderIssueSheet({
     }
     setSubmitting(true);
     try {
+      const ended = completing ? pickup : null;
       const n = await persist();
       if (n === null) return;
-      toast.success(n > 1 ? `${n} צ׳יפים הונפקו` : n === 1 ? 'הצ׳יפ הונפק' : 'השינויים נשמרו');
+      if (ended) {
+        toast.success(
+          `ההזמנה הונפקה — ${CHIP_PICKUP_LABEL[ended]}`,
+          { description: (n > 1 ? `${n} צ׳יפים הונפקו` : 'הצ׳יפ הונפק') + (ended === 'ready' ? ' · ההזמנה במסך השומר, ונשלחה הודעה למזמין' : '') },
+        );
+      } else {
+        toast.success(n > 1 ? `${n} צ׳יפים הונפקו` : n === 1 ? 'הצ׳יפ הונפק' : 'השינויים נשמרו');
+      }
       onIssued();
       onOpenChange(false);
     } finally {
@@ -799,7 +836,7 @@ export function OrderIssueSheet({
             />
             {/* The extra chips of this save — beyond what was paid online. The
                 same payment section as at the reception, for the extras only. */}
-            {extraChips > 0 && !closed && (
+            {extraChips > 0 && !closed && !completing && (
               <div className="ci-extrapay" data-testid="chip-order-extra-payment">
                 <p className="ci-info" role="status">
                   <AlertIco size={14} />
@@ -852,6 +889,35 @@ export function OrderIssueSheet({
               <textarea id="order-note" value={note} disabled={frozen} maxLength={2000} placeholder="הערות פנימיות על ההנפקה..."
                 onChange={(e) => { setDirty(true); setNote(e.target.value); }} />
             </div>
+          </Section>
+        )}
+
+        {/* The completion of an office order (15/12/2026, B7 / C1): exactly the
+            quantity that was ordered, then how the issuance ends. */}
+        {win && completing && (
+          <Section icon={<CheckIco />} title="סיום ההנפקה" sub="הזמנת משרד · בדיוק הכמות שהוזמנה, ואז „נאסף” או „מוכן לאיסוף”">
+            <p className="ci-info" role="status" data-testid="chip-staff-order-note">
+              <AlertIco size={14} />
+              <span>
+                הזמנה שנרשמה במשרד
+                {win.order.payment_method ? <> — שולם ב{STORED_PAYMENT_LABEL[win.order.payment_method] ?? win.order.payment_method}</> : null}
+                {win.order.payment_recorded_by_name ? <>, נרשם על ידי {win.order.payment_recorded_by_name}</> : null}
+                . יש להזין בדיוק <span className="ci-num">{completionQty}</span> {completionQty === 1 ? 'מספר צ׳יפ' : 'מספרי צ׳יפ'}.
+              </span>
+            </p>
+            {countReason && totalPending > 0 && (
+              <p className="ci-reason ci-flat" role="status" data-testid="chip-staff-order-count">
+                <AlertIco size={13} />
+                <span>{countReason}</span>
+              </p>
+            )}
+            <PickupChoice
+              value={pickup}
+              onChange={(v) => { setDirty(true); setServerError(null); setPickup(v); }}
+              disabled={submitting || !canEditOrders}
+              reason={pickupReason}
+              testId="chip-order-pickup-choice"
+            />
           </Section>
         )}
 

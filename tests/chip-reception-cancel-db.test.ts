@@ -110,7 +110,7 @@ function cancel(orderId: string, body: unknown) {
 async function receptionOrder(apt: string, numbers: string[], method: 'cash' | 'bank_transfer' = 'cash') {
   const r = await saveReceptionWindow(
     { contact_id: made.contacts[apt]!, groups: [{ resident_role: 'other', holder_name: 'אורח קבלה', chip_type: 'physical', numbers }] },
-    { orderer: { ...EMPTY_RECEPTION_ORDERER, name: 'משלם בקבלה' }, payment: { method, amount: numbers.length * PRICE } },
+    { orderer: { ...EMPTY_RECEPTION_ORDERER, name: 'משלם בקבלה' }, payment: { method, amount: numbers.length * PRICE }, pickup: 'collected' },
     PRICE,
     actor('manager'),
   );

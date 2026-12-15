@@ -181,7 +181,7 @@ export function chipOrderRowAction(
  *  card and the three exports. "ללא חיוב" is never an order (a no-charge save
  *  makes a reception RECORD, not an order), but the label stays available. */
 export type ChipOrderPaymentKind =
-  | 'refunded' | 'partial' | 'test' | 'card' | 'card_test' | 'cash' | 'bank_transfer' | 'cash_transfer' | 'none';
+  | 'refunded' | 'partial' | 'test' | 'card' | 'card_test' | 'cash' | 'bank_transfer' | 'cash_transfer' | 'bllink' | 'none';
 
 export const CHIP_ORDER_PAYMENT_LABEL: Record<ChipOrderPaymentKind, string> = {
   refunded: 'זוכה',
@@ -193,6 +193,8 @@ export const CHIP_ORDER_PAYMENT_LABEL: Record<ChipOrderPaymentKind, string> = {
   bank_transfer: 'העברה',
   // A reception order recorded before the two were split (26/11/2026).
   cash_transfer: 'מזומן או העברה',
+  // An office order the resident paid in Bllink (15/12/2026).
+  bllink: 'בלינק',
   none: 'ללא חיוב',
 };
 
@@ -213,6 +215,7 @@ export function chipOrderRowPayment(row: Paid): ChipOrderPaymentKind | null {
     case 'cash': return 'cash';
     case 'bank_transfer': return 'bank_transfer';
     case 'cash_transfer': return 'cash_transfer';
+    case 'bllink': return 'bllink';
     default: return null;
   }
 }

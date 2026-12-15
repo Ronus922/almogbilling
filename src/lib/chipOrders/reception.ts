@@ -45,6 +45,8 @@ export const STORED_PAYMENT_LABEL: Record<string, string> = {
   bank_transfer: 'העברה בנקאית',
   card: 'אשראי',
   cash_transfer: 'מזומן או העברה',
+  // An office order the resident paid in Bllink (15/12/2026) — a marking only.
+  bllink: 'בלינק',
 };
 
 /** Under the "אשראי" option while card payment at the reception is not armed. */

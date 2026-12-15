@@ -8,6 +8,7 @@ import { enqueueDocumentInTx, getInvoiceRowOfOrderInTx, type DocStatus } from '@
 import { israelDate } from '@/lib/morning/documents';
 import type { ChipOrderStatus } from '@/lib/chipOrders/model';
 import type { ReceptionCancelPreviewView, ReceptionCancelStep } from '@/lib/chipOrders/receptionCancelText';
+import { receptionOrderCancellable } from '@/lib/chipOrders/staffOrder';
 
 // "ביטול וזיכוי" (27/11/2026) — the state of its steps on the order
 // (migrations 20261126220000, 20261126225119). Since 27/11/2026 it is the one
@@ -37,13 +38,14 @@ export interface CancelTarget extends RefundTarget {
 }
 
 /** May "ביטול וזיכוי" act on this order now? Null = yes; otherwise the
- *  ChipOrderStateError it is refused with. A reception order: collected, or
- *  paid by card with its chips never saved — and not cancelled. A web order:
- *  paid BY CARD (the processor confirmed a charge), in any status, with no
- *  "ביטול וזיכוי" finished. */
+ *  ChipOrderStateError it is refused with. A reception order: collected,
+ *  ready (15/12/2026), paid by card with its chips never saved, or an office
+ *  order still waiting for its chips (15/12/2026) — and not cancelled
+ *  (receptionOrderCancellable). A web order: paid BY CARD (the processor
+ *  confirmed a charge), in any status, with no "ביטול וזיכוי" finished. */
 export function cancelRefusal(o: {
   source: string; status: string; payment_method: string | null; card_status: string | null; cancel_completed_at: string | null;
-  refund_status: string | null; cancel_requested_at: string | null;
+  refund_status: string | null; cancel_requested_at: string | null; staff_order?: boolean | null;
 }): 'already_cancelled' | 'not_cancellable' | 'not_card_paid' | null {
   if (o.cancel_completed_at) return 'already_cancelled';
   // A web order refunded in full before 27/11/2026 ("זיכוי" / "דחה" of old):
@@ -51,8 +53,7 @@ export function cancelRefusal(o: {
   if (o.source === 'web' && o.refund_status === 'refunded' && !o.cancel_requested_at) return 'already_cancelled';
   if (o.source === 'reception') {
     if (o.status === 'rejected') return 'already_cancelled';
-    const paidByCardNoChips = o.status === 'paid' && o.payment_method === 'card' && o.card_status === 'paid';
-    return o.status === 'collected' || paidByCardNoChips ? null : 'not_cancellable';
+    return receptionOrderCancellable(o) ? null : 'not_cancellable';
   }
   if (o.status === 'pending_payment') return 'not_cancellable';
   return o.card_status === 'paid' ? null : 'not_card_paid';
@@ -73,13 +74,13 @@ export async function beginCancelAndCredit(
     const o = (
       await client.query<Omit<CancelTarget, 'reason' | 'lease'> & {
         cancel_requested_at: string | null; running: boolean; cancel_request_reason: string | null; cancel_completed_at: string | null;
-        refund_status: string | null;
+        refund_status: string | null; staff_order: boolean;
       }>(
         `select id, order_number, status, source, is_test, total::float8 as total, payment_method, card_status, card_env,
                 card_transaction_uid, card_page_request_uid, card_paid_amount::float8 as card_paid_amount, refunded_at,
                 refunded_amount::float8 as refunded_amount, refund_via, refund_requested_at,
                 (refund_requested_at is not null and refund_requested_at > now() - make_interval(secs => $2)) as refund_call_running,
-                cancel_requested_at, cancel_request_reason, cancel_completed_at, refund_status,
+                cancel_requested_at, cancel_request_reason, cancel_completed_at, refund_status, staff_order,
                 (cancel_running_until is not null and cancel_running_until > now()) as running
            from public.chip_orders where id = $1 for update`,
         [orderId, REFUND_CALL_SECONDS],
@@ -274,12 +275,12 @@ export async function getReceptionCancelPreview(orderId: string): Promise<Recept
     cancel_requested_at: string | null; cancel_requested_by_name: string | null; cancel_request_reason: string | null;
     cancel_failed_step: CancelStep | null; cancel_error: string | null; cancel_completed_at: string | null;
     refunded_at: string | null; refund_via: string | null; refund_note: string | null; refund_requested_at: string | null;
-    refund_status: string | null; payplus_reversal_kind: 'cancelled' | 'refunded' | 'partial' | null;
+    refund_status: string | null; payplus_reversal_kind: 'cancelled' | 'refunded' | 'partial' | null; staff_order: boolean;
   }>(
     `select id, order_number, status, source, is_test, total::float8 as total, payment_method, card_status, card_env, card_last4,
             card_paid_amount::float8 as card_paid_amount, email, invoice_number,
             cancel_requested_at, cancel_requested_by_name, cancel_request_reason, cancel_failed_step, cancel_error, cancel_completed_at,
-            refunded_at, refund_via, refund_note, refund_requested_at, refund_status, payplus_reversal_kind
+            refunded_at, refund_via, refund_note, refund_requested_at, refund_status, payplus_reversal_kind, staff_order
        from public.chip_orders where id = $1`,
     [orderId],
   );

@@ -203,6 +203,7 @@ async function saveByCard(numbers: string[], token: string, opts: { apt?: string
     groups: [{ resident_role: 'other', holder_name: 'אורח באשראי', chip_type: 'physical', numbers, block: 0 }],
     orderer: ORDERER,
     payment: { method: 'card', amount: opts.amount ?? numbers.length * PRICE, card_token: token },
+    pickup: 'collected',
   }));
   // notifyAdminsOfChipIssued runs unawaited after the answer — let it finish.
   await new Promise((r) => setTimeout(r, 30));
@@ -638,7 +639,7 @@ d('"אשראי" at the reception — the card order, its payment, the save onto 
     res = await saveByCard(numbers, o.token, { amount: 3 * PRICE });
     expect(res.status).toBe(201);
     const data = await res.json();
-    expect(data.order).toEqual({ id: row.id, order_number: row.order_number, total: 3 * PRICE, method: 'card' });
+    expect(data.order).toEqual({ id: row.id, order_number: row.order_number, total: 3 * PRICE, method: 'card', status: 'collected' });
     expect(data.record).toBeNull();
     row = await byToken(o.token);
     expect(row).toMatchObject({ status: 'collected', source: 'reception', payment_method: 'card', card_status: 'paid' });
@@ -779,7 +780,7 @@ d('"אשראי" at the reception — the card order, its payment, the save onto 
       const numbers = chipNumbers(2);
       const res = await saveByCard(numbers, o.token, { amount: 2 * PRICE });
       expect(res.status).toBe(201);
-      expect((await res.json()).order).toEqual({ id: row.id, order_number: row.order_number, total: 2 * PRICE, method: 'card' });
+      expect((await res.json()).order).toEqual({ id: row.id, order_number: row.order_number, total: 2 * PRICE, method: 'card', status: 'collected' });
       expect((await chipsOf(row.id)).map((c) => c.status)).toEqual(['active', 'active']);
       await runAfter();
     } finally {

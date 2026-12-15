@@ -136,6 +136,33 @@ export function canHandOverChips(role: Role): boolean {
   return CHIP_PICKUP_ROLES.includes(role);
 }
 
+// ── Chip orders placed in the office ("הזמנה חדשה", 15/12/2026) ─────────────
+/** Create a chip order (section B): whoever handles the orders — the existing
+ *  chips_orders_manage:edit, unchanged (P1) — or a clerk holding the narrower
+ *  chips_orders_create:edit (P2). The ONE list for the route
+ *  (POST /api/chip-orders and the form's data route, through
+ *  requireAnyPermission) and for the page / button (canCreateChipOrder). */
+export const CHIP_ORDER_CREATE_PERMISSIONS: ReadonlyArray<{ module: string; action: Action }> = [
+  { module: 'chips_orders_manage', action: 'edit' },
+  { module: 'chips_orders_create', action: 'edit' },
+];
+
+/** See the Orders list of /chips: chips_orders_manage:view (as before), or the
+ *  clerk's chips_orders_create:view (P2). The list only — opening an order,
+ *  entering chip numbers, "מוכן לאיסוף" and "נאסף" keep their own guards. */
+export const CHIP_ORDER_LIST_PERMISSIONS: ReadonlyArray<{ module: string; action: Action }> = [
+  { module: 'chips_orders_manage', action: 'view' },
+  { module: 'chips_orders_create', action: 'view' },
+];
+
+export function canCreateChipOrder(role: Role, permissions: ModulePermission[]): boolean {
+  return CHIP_ORDER_CREATE_PERMISSIONS.some((c) => hasPermission(role, permissions, c.module, c.action));
+}
+
+export function canViewChipOrders(role: Role, permissions: ModulePermission[]): boolean {
+  return CHIP_ORDER_LIST_PERMISSIONS.some((c) => hasPermission(role, permissions, c.module, c.action));
+}
+
 /**
  * May this actor use the personal assistant (/api/agent/*, the floating bot)?
  * Two gates, BOTH required:

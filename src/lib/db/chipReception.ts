@@ -15,6 +15,7 @@ import {
   type ReceptionOrderer, type ReceptionPaymentMethod, type ReceptionRecordView,
   type ReceptionWebOrder,
 } from '@/lib/chipOrders/reception';
+import type { ChipPickupChoice } from '@/lib/chipOrders/staffOrder';
 import type { ChipWithHolder, IssueChipGroup, IssueChipsInput } from '@/lib/types/chips';
 
 // Issuing a chip at the reception (25/11/2026) — the DB side of "הנפק צ׳יפ",
@@ -70,7 +71,10 @@ export type ReceptionErrorCode =
   | 'card_amount_mismatch'
   /** "אשראי" in the reception's sandbox TEST mode: a test payment never issues
    *  chips (it ends at the payment; it is refunded with "בטל הזמנת קבלה"). */
-  | 'test_card_payment';
+  | 'test_card_payment'
+  /** A paid save (an order is made or settled) names no pickup choice — "נאסף"
+   *  or "מוכן לאיסוף" (15/12/2026, C1: required, no default). */
+  | 'pickup_required';
 
 /** The longest name an order and its holder lines store. */
 const ORDER_NAME_MAX = 120;
@@ -87,14 +91,22 @@ export interface ReceptionSaveInput {
   /** How the NEW chips of this save are settled; null = nothing was chosen.
    *  'card' names the reception order its payment paid (card_token). */
   payment: { method: ReceptionPaymentMethod; amount: number; card_token?: string } | null;
+  /** How a PAID save ends (15/12/2026, C1): "נאסף" — handed over now, as every
+   *  reception save ended until then — or "מוכן לאיסוף" — the order waits for
+   *  pickup, as a web order does. Required when the save makes (or settles) an
+   *  order; ignored on a save that makes none. */
+  pickup?: ChipPickupChoice | null;
 }
 
 export interface ReceptionSaveResult {
   items: ChipWithHolder[];
   updated: ChipWithHolder[];
   /** A payment was recorded: the reception order it made (or, for a card, the
-   *  order the card paid). */
-  order: { id: string; order_number: number; total: number; chips: number; unit_price: number; method: 'cash' | 'bank_transfer' | 'card' } | null;
+   *  order the card paid), and where the save left it. */
+  order: {
+    id: string; order_number: number; total: number; chips: number; unit_price: number; method: 'cash' | 'bank_transfer' | 'card';
+    status: 'collected' | 'ready';
+  } | null;
   /** Chips were issued with no charge: the record that keeps their details. */
   record: { id: string; chips: number; unit_price: number } | null;
 }
@@ -234,6 +246,8 @@ export async function saveReceptionWindow(
 
     if (payment.method === 'cash' || payment.method === 'bank_transfer' || payment.method === 'card') {
       if (expected <= 0) throw new ReceptionError('nothing_to_charge');
+      // A paid save ends with a choice — no default (15/12/2026, C1).
+      if (reception.pickup !== 'collected' && reception.pickup !== 'ready') throw new ReceptionError('pickup_required');
       // A card payment is checked against what the card actually paid (below):
       // a price changed in /settings after the charge must not strand the chips.
       if (payment.method !== 'card' && !sameAmount(payment.amount, expected)) throw new ReceptionError('amount_mismatch', expected);
@@ -373,7 +387,10 @@ export async function saveReceptionWindow(
         ).rows[0]!;
         for (const index of p.indexes) links.set(index, { order_item_id: itemId, order_holder_id: holder.id });
       }
-      order = { id: orderId, order_number: orderNumber, total: settled.total, chips: newChips, unit_price: settled.unitPrice, method: payment.method };
+      order = {
+        id: orderId, order_number: orderNumber, total: settled.total, chips: newChips, unit_price: settled.unitPrice, method: payment.method,
+        status: reception.pickup === 'ready' ? 'ready' : 'collected',
+      };
     } else {
       // Only "ללא חיוב" lands here. Any other word (an old 'cash_transfer' from a
       // direct caller) is refused rather than recorded as a free issue.
@@ -406,14 +423,26 @@ export async function saveReceptionWindow(
     // the record holds those.
     const trail = { source: 'reception', contact_id: contact.id, apartment_number: contact.apartment_number, chips: newChips, unit_price: unitPrice };
     if (order) {
-      // Paid and handed over on the spot: the order ends the save collected.
-      await client.query(
-        `update public.chip_orders
-            set status = 'collected', ready_at = now(), collected_at = now(), updated_at = now()
-          where id = $1`,
-        [order.id],
-      );
-      const metadata = { ...trail, order_number: order.order_number };
+      if (order.status === 'collected') {
+        // "נאסף" — paid and handed over on the spot: the order ends the save
+        // collected, exactly as every paid save did before 15/12/2026 (C2).
+        await client.query(
+          `update public.chip_orders
+              set status = 'collected', ready_at = now(), collected_at = now(), updated_at = now()
+            where id = $1`,
+          [order.id],
+        );
+      } else {
+        // "מוכן לאיסוף" (15/12/2026, C3) — the ready state of a web order: the
+        // Orders tab and its counter, the guard's pickup screen, "נאסף", and
+        // the "ready" message (the route sends it once this commits). The
+        // payment above is recorded exactly as on "נאסף" (C4).
+        await client.query(
+          `update public.chip_orders set status = 'ready', ready_at = now(), updated_at = now() where id = $1`,
+          [order.id],
+        );
+      }
+      const metadata = { ...trail, order_number: order.order_number, pickup: order.status };
       await writeAuditInTx(client, { actorUserId: actor.id, action: 'created', entityType: 'chip_order', entityId: order.id, metadata });
       await writeAuditInTx(client, {
         actorUserId: actor.id,

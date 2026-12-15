@@ -149,7 +149,7 @@ d('chip order window on the DB', () => {
       // "הערה לשומר" (27/11/2026) — saved with the window, kept apart from the internal note.
       guardNote: '  להתקשר לפני המסירה  ',
     }, admin, PRICE);
-    expect(res).toEqual({ issued: 3, updated: 0, extra: null });
+    expect(res).toEqual({ issued: 3, updated: 0, extra: null, completed: null });
     const chips = (await pool.query(
       `select chip_number, chip_type, order_item_id, order_holder_id, holder_name, holder_email, resident_role from public.chips where chip_number = any($1::text[]) order by chip_number`,
       [[num(1), num(2), num(3)]])).rows;

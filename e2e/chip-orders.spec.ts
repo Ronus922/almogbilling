@@ -1314,6 +1314,15 @@ test.describe('staff: issuing at the reception', () => {
     await expect(cash).toContainText(`אישור: התקבלו ${3 * price}₪`);
     await expect(pay.getByTestId('chip-reception-total')).toHaveText(`${3 * price}₪`);
     await issue.getByLabel('הערה', { exact: true }).fill('שולם במזומן בקבלה');
+    // 15/12/2026 (C1): a paid save ends with "נאסף" / "מוכן לאיסוף" — nothing
+    // chosen by default, and the save waits for the choice.
+    const pickupChoice = issue.getByTestId('chip-pickup-choice');
+    await expect(pickupChoice.getByRole('radio')).toHaveText([/^נאסף/, /^מוכן לאיסוף/]);
+    for (const option of await pickupChoice.getByRole('radio').all()) await expect(option).toHaveAttribute('aria-checked', 'false');
+    await expect(issue.getByTestId('chip-pickup-choice-reason')).toHaveText('יש לבחור „נאסף” או „מוכן לאיסוף” כדי לסיים את ההנפקה');
+    await expect(save).toBeDisabled();
+    await pickupChoice.getByTestId('chip-pickup-collected').click();
+    await expect(issue.getByTestId('chip-pickup-choice-reason')).toHaveCount(0);
     await save.click();
     await expect(issue).toHaveCount(0);
     await expect(toast(page, '3 צ׳יפים הונפקו')).toContainText(`נרשם תשלום ${3 * price}₪ — מזומן`);
@@ -1564,6 +1573,7 @@ test.describe('staff: issuing at the reception', () => {
     // The orderer follows the holder — phone and all.
     await expect(issue.getByTestId('chip-reception-orderer').getByLabel('טלפון נייד')).toHaveValue('0539300031');
     await pay.getByTestId('chip-pay-cash').click();
+    await issue.getByTestId('chip-pickup-collected').click(); // C1, 15/12/2026 — as before
     await issue.getByTestId('chip-issue-save').click();
     await expect(issue).toHaveCount(0);
     await expect(toast(page, 'הצ׳יפ הונפק')).toContainText(`נרשם תשלום ${price}₪`);
@@ -1678,6 +1688,13 @@ test.describe('staff: issuing at the reception', () => {
       for (const option of await pay.getByRole('radio').all()) {
         expect((await option.boundingBox())!.height, `a payment method is at least 44px tall @${width}`).toBeGreaterThanOrEqual(44);
       }
+      // The pickup choice of a paid save (15/12/2026): two in a row, one under
+      // 540px — each a real target.
+      const pickupChoice = issue.getByTestId('chip-pickup-choice');
+      expect(await columns(pickupChoice.locator('.ci-payseg')), `pickup choice @${width}`).toBe(width > 540 ? 2 : 1);
+      for (const option of await pickupChoice.getByRole('radio').all()) {
+        expect((await option.boundingBox())!.height, `a pickup option is at least 44px tall @${width}`).toBeGreaterThanOrEqual(44);
+      }
       // A desktop keeps the reference's 14px in the fields at every width.
       expect(await fieldSizes(issue), `field font size @${width}`).toEqual(['14px']);
     }
@@ -1736,6 +1753,7 @@ test.describe('staff: payments and documents', () => {
     // Choosing it IS the confirmation that the sum arrived — and says how much.
     await expect(transfer).toContainText(`אישור: התקבלו ${price}₪`);
     await expect(pay.getByTestId('chip-pay-cash')).toHaveAttribute('aria-checked', 'false');
+    await issue.getByTestId('chip-pickup-collected').click(); // C1, 15/12/2026 — as before
     await issue.getByTestId('chip-issue-save').click();
     await expect(issue).toHaveCount(0);
     await expect(toast(page, 'הצ׳יפ הונפק')).toContainText(`נרשם תשלום ${price}₪ — העברה בנקאית`);
@@ -3816,6 +3834,7 @@ test.describe.serial('"ביטול וזיכוי" of every order, and a cancellati
         groups: [{ resident_role: 'other', holder_name: 'אורח לשונית', chip_type: 'physical', numbers: [number], block: 0 }],
         orderer: { name: 'אורח לשונית', phone: '0539300073', email: null, street: null, city: null, zip: null },
         payment: { method: 'cash', amount: price },
+        pickup: 'collected',
       },
     });
     expect(saved.status()).toBe(201);
