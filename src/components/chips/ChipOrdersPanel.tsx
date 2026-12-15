@@ -68,6 +68,7 @@ import {
   summarizeChipOrders, type ChipOrderDocState, type ChipOrderRowAction,
 } from '@/lib/chipOrders/orderRows';
 import { CHIP_ORDER_CANCELLED_LABEL } from '@/lib/chipOrders/model';
+import { receptionOrderCancellable } from '@/lib/chipOrders/staffOrder';
 import { RECEPTION_CANCEL_LABEL, receptionCancelStoppedText } from '@/lib/chipOrders/receptionCancelText';
 import { CollectorPicker } from './CollectorPicker';
 import { ReceptionCancelDialog } from './ReceptionCancelDialog';
@@ -326,7 +327,9 @@ function RowAction({
  *  run of it stopped. (Any other web order offers it in its window.) */
 function rowCancellable(o: ChipOrderRow): boolean {
   if (o.source === 'reception') {
-    return o.status === 'collected' || (o.status === 'paid' && o.payment_method === 'card' && o.card_status === 'paid');
+    // Collected, ready (15/12/2026), paid by card with no chips, or an office
+    // order still waiting for its chips — the server's own rule.
+    return receptionOrderCancellable({ ...o, payment_method: o.payment_method ?? null, card_status: o.card_status ?? null });
   }
   return o.card_status === 'paid' && !o.cancel_completed && (!!o.payplus_reversal_kind || !!o.cancel_failed_step);
 }

@@ -151,6 +151,40 @@ export const chipGroupDetailsSchema = z
     block: g.block ?? null,
   }));
 
+/** The pickup choice at the end of an issuance (15/12/2026, C1) — absent /
+ *  null = none was made; the server decides whether one is required. */
+const chipPickupSchema = z
+  .enum(['collected', 'ready'], { error: 'יש לבחור „נאסף” או „מוכן לאיסוף”' })
+  .nullable()
+  .optional();
+
+/** POST /api/chip-orders — "הזמנה חדשה", an order placed in the office
+ *  (15/12/2026, section B): the apartment, the resident (role, name, an
+ *  optional phone), the quantity, and the payment marking — exactly one of two,
+ *  required. No chip number (B4). The amount is what the form SHOWED; the
+ *  server computes its own from /settings and refuses a save where they
+ *  differ. */
+export const staffChipOrderSchema = z
+  .object({
+    contact_id: z.uuid({ error: 'יש לבחור דירה' }),
+    role: z.enum(['owner', 'tenant', 'operator'], { error: 'יש לבחור את הדייר (בעלים, שוכר או מפעיל)' }),
+    full_name: z.string().trim().min(2, 'נדרש שם מלא (לפחות שתי אותיות)').max(120, 'השם ארוך מדי'),
+    phone: z.string().trim().max(40, 'מספר הטלפון ארוך מדי').nullable().optional(),
+    quantity: z.number({ error: 'כמות לא תקינה' }).int('כמות לא תקינה').min(1, 'יש להזמין לפחות צ׳יפ אחד')
+      .max(50, 'אפשר להזמין עד 50 צ׳יפים בהזמנה אחת'),
+    payment_method: z.enum(['cash', 'bllink'], { error: 'יש לסמן איך שולם: „שולם במזומן” או „שולם בבלינק”' }),
+    amount: z.number({ error: 'סכום לא תקין' }).min(0, 'סכום לא תקין').max(10_000_000, 'סכום לא תקין'),
+  })
+  .transform((b, ctx) => {
+    let phone: string | null = null;
+    if (b.phone) {
+      const v = validatePhone(b.phone);
+      if (v.valid) phone = v.normalized;
+      else ctx.addIssue({ code: 'custom', path: ['phone'], message: v.error ?? 'מספר טלפון לא תקין' });
+    }
+    return { ...b, phone };
+  });
+
 /** `orderer` + `payment` of POST /api/chips. The amount is what the window
  *  SHOWED; the server computes the real one and refuses a save where the two
  *  differ. "אשראי" is not a value here — it is not active. */
@@ -177,6 +211,9 @@ export const chipReceptionSchema = z
       })
       .nullable()
       .optional(),
+    /** How a PAID save ends (15/12/2026, C1): "נאסף" or "מוכן לאיסוף". The
+     *  server requires it when the save makes or settles an order. */
+    pickup: chipPickupSchema,
   })
   .transform((b, ctx) => {
     const o = b.orderer ?? {};
@@ -200,6 +237,7 @@ export const chipReceptionSchema = z
     return {
       orderer: { name, phone, email: o.email || null, street, city, zip },
       payment: b.payment ?? null,
+      pickup: b.pickup ?? null,
     };
   });
 
@@ -729,6 +767,9 @@ export const chipOrderWindowSaveSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** The completion of an office order (15/12/2026, B7 / C1): "נאסף" or "מוכן
+   *  לאיסוף" — required by the server then, refused on any other save. */
+  pickup: chipPickupSchema,
 });
 
 /** POST /api/chip-orders/[id]/reject */

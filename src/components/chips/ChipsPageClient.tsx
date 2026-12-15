@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Info, KeyRound, Plus, X } from 'lucide-react';
+import { ClipboardPlus, Info, KeyRound, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +14,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { ChipsKpiRow } from './ChipsKpiRow';
 import { ChipsTable, type ChipSort, type ChipSortKey } from './ChipsTable';
 import { IssueChipSheet } from './IssueChipSheet';
+import { StaffOrderSheet } from './StaffOrderSheet';
 import { ChipHolderPanel, type HolderRef } from './ChipHolderPanel';
 import { ChipOrdersPanel } from './ChipOrdersPanel';
 import { ChipPaymentFailures } from './ChipPaymentFailures';
@@ -103,17 +104,29 @@ function holderRefFromChip(chip: ChipWithHolder): HolderRef {
 }
 
 export function ChipsPageClient({
+  canViewChips = true,
   canEdit,
+  canSeeOrders,
   canManageOrders = false,
   canEditOrders = false,
+  canCreateOrders = false,
   canWriteContacts = false,
   canAdminOrders = false,
   canCloseByHand = false,
 }: {
+  /** chips:view — the chips tab, its KPIs and its table. False for a clerk
+   *  who holds only chips_orders_create (15/12/2026): the page is the Orders
+   *  list and "הזמנה חדשה", nothing else. */
+  canViewChips?: boolean;
   canEdit: boolean;
+  /** The Orders list: chips_orders_manage:view, or chips_orders_create:view
+   *  (15/12/2026). Absent = canManageOrders, as before. */
+  canSeeOrders?: boolean;
   /** chips_orders_manage:view — shows the "הזמנות" view (12/11/2026). Without
    *  it the page is exactly what it was before chip orders existed. */
   canManageOrders?: boolean;
+  /** "הזמנה חדשה" (15/12/2026): chips_orders_manage:edit or chips_orders_create:edit. */
+  canCreateOrders?: boolean;
   canEditOrders?: boolean;
   /** contacts:edit — "עדכן בכרטיס הדייר" in the orderer's holder block. */
   canWriteContacts?: boolean;
@@ -129,8 +142,13 @@ export function ChipsPageClient({
   const searchParams = useSearchParams();
 
   // ── Chip orders view (/chips?view=orders) ────────────────────────────────
+  const seeOrders = canSeeOrders ?? canManageOrders;
+  // "הזמנה חדשה" (15/12/2026) — mounted anew on every open (`staffOrderSeq`),
+  // so the form always starts empty.
+  const [staffOrderOpen, setStaffOrderOpen] = useState(false);
+  const [staffOrderSeq, setStaffOrderSeq] = useState(0);
   const [view, setView] = useState<'chips' | 'orders'>(
-    canManageOrders && searchParams.get('view') === 'orders' ? 'orders' : 'chips',
+    !canViewChips ? 'orders' : seeOrders && searchParams.get('view') === 'orders' ? 'orders' : 'chips',
   );
   const [orders, setOrders] = useState<ChipOrderRow[]>([]);
   /** Web orders still waiting for payment after a failed card attempt (02/12/2026). */
@@ -150,7 +168,7 @@ export function ChipsPageClient({
   const ordersSeq = useRef(0);
 
   const fetchOrders = useCallback(async () => {
-    if (!canManageOrders) return;
+    if (!seeOrders) return;
     const mine = ++ordersSeq.current;
     if (!ordersLoaded.current) setOrdersLoading(true);
     try {
@@ -176,7 +194,7 @@ export function ChipsPageClient({
     } finally {
       if (ordersSeq.current === mine) setOrdersLoading(false);
     }
-  }, [canManageOrders]);
+  }, [seeOrders]);
 
   useEffect(() => {
     void fetchOrders();
@@ -292,6 +310,8 @@ export function ChipsPageClient({
   }, [search]);
 
   const fetchChips = useCallback(async () => {
+    // A clerk with the Orders list only (15/12/2026) reads no chip.
+    if (!canViewChips) { setLoading(false); return; }
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -310,9 +330,10 @@ export function ChipsPageClient({
     } finally {
       setLoading(false);
     }
-  }, [tab, debouncedQ]);
+  }, [tab, debouncedQ, canViewChips]);
 
   const fetchKpis = useCallback(async () => {
+    if (!canViewChips) return;
     try {
       const res = await fetch('/api/chips/kpis', { credentials: 'include' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -321,7 +342,7 @@ export function ChipsPageClient({
     } catch (err) {
       toast.error(`טעינת הנתונים נכשלה: ${(err as Error).message}`);
     }
-  }, []);
+  }, [canViewChips]);
 
   useEffect(() => {
     void fetchChips();
@@ -434,23 +455,43 @@ export function ChipsPageClient({
           </div>
         </div>
 
-        {canEdit && (
-          <Button
-            type="button"
-            onClick={() => openIssueSheet(null)}
-            className="h-[46px] gap-2 rounded-[11px] bg-[var(--chip-brand)] px-[26px] text-[15px] font-bold text-white hover:bg-[var(--chip-brand-hover)]"
-          >
-            <Plus className="h-[17px] w-[17px]" strokeWidth={2.3} />
-            הנפק צ׳יפ
-          </Button>
+        {(canEdit || canCreateOrders) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* "הזמנה חדשה" (15/12/2026) — an order a resident already paid,
+                its chips issued later from the Orders list. */}
+            {canCreateOrders && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => { setStaffOrderSeq((s) => s + 1); setStaffOrderOpen(true); }}
+                data-testid="staff-order-open"
+                className="h-[46px] gap-2 rounded-[11px] border-[1.5px] border-[var(--chip-border)] bg-[var(--chip-panel)] px-[22px] text-[15px] font-bold text-[var(--chip-ink)] hover:bg-[var(--chip-hover)]"
+              >
+                <ClipboardPlus className="h-[17px] w-[17px]" strokeWidth={2.1} />
+                הזמנה חדשה
+              </Button>
+            )}
+            {canEdit && (
+              <Button
+                type="button"
+                onClick={() => openIssueSheet(null)}
+                className="h-[46px] gap-2 rounded-[11px] bg-[var(--chip-brand)] px-[26px] text-[15px] font-bold text-white hover:bg-[var(--chip-brand-hover)]"
+              >
+                <Plus className="h-[17px] w-[17px]" strokeWidth={2.3} />
+                הנפק צ׳יפ
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
-      {/* View switch — only with chips_orders_manage; without it nothing changes */}
-      {canManageOrders && (
+      {/* View switch — only with the Orders list; without it nothing changes. A
+          clerk with the Orders list only (15/12/2026) gets its one tab — with
+          the counter of what waits (B6). */}
+      {seeOrders && (
         <div role="tablist" aria-label="תצוגה" className="flex flex-wrap items-center gap-2">
           {([
-            { value: 'chips', label: 'צ׳יפים' },
+            ...(canViewChips ? [{ value: 'chips', label: 'צ׳יפים' }] as const : []),
             { value: 'orders', label: 'הזמנות' },
           ] as const).map((t) => (
             <button
@@ -614,6 +655,18 @@ export function ChipsPageClient({
         )}
       </div>
       </>)}
+
+      {canCreateOrders && (
+        <StaffOrderSheet
+          key={staffOrderSeq}
+          open={staffOrderOpen}
+          onOpenChange={setStaffOrderOpen}
+          onCreated={() => {
+            void fetchOrders();
+            if (seeOrders) switchView('orders');
+          }}
+        />
+      )}
 
       <IssueChipSheet
         open={issueOpen}

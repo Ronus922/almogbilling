@@ -461,6 +461,8 @@ test.describe('chip audit 27/11/2026', () => {
     await block.getByLabel('שם מלא').fill('אורח העברה ביקורת');
     await addChip(block, `TA${tag}1`);
     await issue.getByTestId('chip-reception-payment').getByTestId('chip-pay-transfer').click();
+    // 15/12/2026 (C1): a paid save ends with a pickup choice — "נאסף" as before.
+    await issue.getByTestId('chip-pickup-collected').click();
     await issue.getByTestId('chip-issue-save').click();
     await expect(issue).toHaveCount(0);
     const order = (await pool.query<{ id: string; order_number: number }>(

@@ -254,6 +254,7 @@ async function liveCollectedOrder(opts: { chips?: number; email?: string | null;
       groups: [{ resident_role: 'other', holder_name: 'אורח בדיקה', chip_type: 'physical', numbers, block: 0 }],
       orderer: { ...orderer, name: 'רונן בדיקה - בדיקה', email },
       payment: { method: 'card', amount: n * PRICE, card_token: o.token },
+      pickup: 'collected',
     }));
     expect(saveRes.status).toBe(201);
     await new Promise((r) => setTimeout(r, 30));
@@ -382,6 +383,7 @@ d('"ביטול וזיכוי" of a reception order, and the email of its Morning 
       groups: [{ resident_role: 'other', holder_name: 'אורח בדיקה', chip_type: 'physical', numbers: [`X${tag}w1`], block: 0 }],
       orderer: { name: 'רונן בדיקה - בדיקה', phone: '0539500074', email: EMAIL, street: null, city: null, zip: null },
       payment: { method: 'card', amount: PRICE, card_token: o.token },
+      pickup: 'collected',
     }));
     expect(saveRes.status).toBe(201);
     await new Promise((r) => setTimeout(r, 30));
@@ -585,6 +587,7 @@ d('"ביטול וזיכוי" of a reception order, and the email of its Morning 
       groups: [{ resident_role: 'other', holder_name: 'אורח בדיקה', chip_type: 'physical', numbers: [`X${tag}late`], block: 0 }],
       orderer: { name: 'רונן בדיקה', phone: '0539500074', email: EMAIL, street: null, city: null, zip: null },
       payment: { method: 'card', amount: PRICE, card_token: o.token },
+      pickup: 'collected',
     }));
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'card_not_paid' });

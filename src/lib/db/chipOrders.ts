@@ -15,6 +15,7 @@ import { israelDate } from '@/lib/morning/documents';
 import { chipOrderMatchStatus } from '@/lib/chipOrders/match';
 import { normalizeShortCode } from '@/lib/chipOrders/shortCode';
 import { PICKUP_ORDERER_KEY, isPickupPersonKey } from '@/lib/chipOrders/pickup';
+import { receptionOrderCancellable } from '@/lib/chipOrders/staffOrder';
 import {
   chipOrderDueAt,
   isOpenChipOrder,
@@ -460,8 +461,10 @@ export interface OrderForNotify {
   id: string;
   order_number: number;
   full_name: string;
-  phone_e164: string;
-  email: string;
+  /** Always there on a web order; a reception order may have none (15/12/2026:
+   *  a reception order READY for pickup gets the "ready" message too). */
+  phone_e164: string | null;
+  email: string | null;
   status: ChipOrderStatus;
   tracking_token: string;
   /** The short tracking code — what the link of every message carries (29/11/2026). */
@@ -539,6 +542,8 @@ const ORDER_ROW_SELECT = `
             case when o.cancel_completed_at is null then o.payplus_reversal_kind end as payplus_reversal_kind,
             (o.cancel_completed_at is not null) as cancel_completed,
             o.closed_by_hand_step,
+            -- An office order (15/12/2026): its completion is EXACTLY its quantity.
+            o.staff_order,
             -- Paid by card while the agreement boxes were not recorded (28/11/2026).
             ${CONSENT_MISSING_SQL} as consent_missing,
             -- The three notes (27/11/2026) and the card numbers of the line —
@@ -916,8 +921,11 @@ export async function cancelReceptionOrder(
 ): Promise<{ order_number: number; chips_disabled: number; payment_method: string | null; card_paid: boolean } | null> {
   return withTransaction(async (client) => {
     const order = (
-      await client.query<{ status: ChipOrderStatus; source: string; order_number: number; total: number; payment_method: string | null; card_status: string | null; is_test: boolean }>(
-        `select status, source, order_number, total::float8 as total, payment_method, card_status, is_test
+      await client.query<{
+        status: ChipOrderStatus; source: string; order_number: number; total: number; payment_method: string | null; card_status: string | null;
+        is_test: boolean; staff_order: boolean;
+      }>(
+        `select status, source, order_number, total::float8 as total, payment_method, card_status, is_test, staff_order
            from public.chip_orders where id = $1 for update`,
         [id],
       )
@@ -925,9 +933,10 @@ export async function cancelReceptionOrder(
     if (!order) return null;
     if (order.source !== 'reception') throw new ChipOrderStateError('not_reception');
     // A collected order; or (26/11/2026) a reception order the card PAID whose
-    // chips were never issued (the window was closed after the payment).
-    const paidByCardNoChips = order.status === 'paid' && order.payment_method === 'card' && order.card_status === 'paid';
-    if (order.status !== 'collected' && !paidByCardNoChips) throw new ChipOrderStateError('not_cancellable');
+    // chips were never issued (the window was closed after the payment); or
+    // (15/12/2026) one READY for pickup, or an office order still waiting for
+    // its chips — receptionOrderCancellable, the one rule of the three places.
+    if (!receptionOrderCancellable(order)) throw new ChipOrderStateError('not_cancellable');
     const active = (
       await client.query<{ id: string; moved: boolean }>(
         `select c.id, (c.contact_id is distinct from i.contact_id) as moved

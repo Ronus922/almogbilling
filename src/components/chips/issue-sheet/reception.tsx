@@ -34,6 +34,7 @@ import {
 import { e164ToLocal } from '@/lib/portal/phone';
 import type { ChipLeaseRef } from '@/lib/types/chips';
 import { CLOSED_BY_HAND_LABEL, RECEPTION_CANCEL_LABEL, receptionCancelStoppedText } from '@/lib/chipOrders/receptionCancelText';
+import { CHIP_PICKUP_CHOICES, CHIP_PICKUP_LABEL, CHIP_PICKUP_SUB, type ChipPickupChoice } from '@/lib/chipOrders/staffOrder';
 import { ReceptionCancelDialog } from '../ReceptionCancelDialog';
 import { AlertIco, CheckIco, Ico } from './parts';
 
@@ -273,6 +274,45 @@ export function LeaseExtend({
 
 // ── The payment of the new chips ────────────────────────────────────────────
 
+/** The sum of a payment section, as the public page draws its breakdown: one
+ *  line "כרטיס בקרת כניסה" (chips × the price per chip of /settings) and the
+ *  blue total bar. Read only — the sum is never a field. Shared by the
+ *  reception's payment section and the form "הזמנה חדשה" (15/12/2026). */
+export function PaySummary({ chips, unitPrice, free = false, emptyText }: {
+  chips: number;
+  /** ₪ per chip; null = it could not be loaded. */
+  unitPrice: number | null;
+  /** "ללא חיוב": the bar shows 0₪. */
+  free?: boolean;
+  /** Under "סה״כ לתשלום" while there is nothing to pay for. */
+  emptyText: string;
+}) {
+  const amount = unitPrice === null ? null : receptionAmount(chips, unitPrice);
+  const due = free ? 0 : amount;
+  return (
+    <>
+      {chips > 0 && (
+        <div className="ci-brk" data-testid="chip-reception-breakdown">
+          <div className="ci-brkh"><span>פריט</span><span className="ci-c">כמות</span><span className="ci-c">מחיר ליחידה</span><span className="ci-t">סה&quot;כ</span></div>
+          <div className="ci-brkr">
+            <span>כרטיס בקרת כניסה</span>
+            <span className="ci-c ci-num">{chips}</span>
+            <span className="ci-c ci-num">{unitPrice === null ? '—' : formatIlsAfter(unitPrice)}</span>
+            <span className="ci-t ci-num">{amount === null ? '—' : formatIlsAfter(amount)}</span>
+          </div>
+        </div>
+      )}
+      <div className="ci-paytotal">
+        <span>
+          סה&quot;כ לתשלום
+          {chips === 0 ? <small>{emptyText}</small> : free ? <small>ללא חיוב</small> : null}
+        </span>
+        <b className="ci-num" data-testid="chip-reception-total">{due === null ? '—' : formatIlsAfter(due)}</b>
+      </div>
+    </>
+  );
+}
+
 export function ReceptionPayment({
   newChips, unitPrice, method, onMethod, cardOption, cardLive = false, cardTest = false, cardPanel = null, lockedTo = null,
   disabled, reason, cashOff = null,
@@ -305,7 +345,6 @@ export function ReceptionPayment({
 }) {
   const amount = unitPrice === null ? null : receptionAmount(newChips, unitPrice);
   const free = method === 'none';
-  const due = free ? 0 : amount;
   const off = disabled || newChips === 0;
   /** The line under a received-sum option: once it is chosen, the sum it confirms. */
   const received = (m: 'cash' | 'bank_transfer', idle: string): ReactNode => (
@@ -325,24 +364,7 @@ export function ReceptionPayment({
   );
   return (
     <div data-testid="chip-reception-payment">
-      {newChips > 0 && (
-        <div className="ci-brk" data-testid="chip-reception-breakdown">
-          <div className="ci-brkh"><span>פריט</span><span className="ci-c">כמות</span><span className="ci-c">מחיר ליחידה</span><span className="ci-t">סה&quot;כ</span></div>
-          <div className="ci-brkr">
-            <span>כרטיס בקרת כניסה</span>
-            <span className="ci-c ci-num">{newChips}</span>
-            <span className="ci-c ci-num">{unitPrice === null ? '—' : formatIlsAfter(unitPrice)}</span>
-            <span className="ci-t ci-num">{amount === null ? '—' : formatIlsAfter(amount)}</span>
-          </div>
-        </div>
-      )}
-      <div className="ci-paytotal">
-        <span>
-          סה&quot;כ לתשלום
-          {newChips === 0 ? <small>אין צ׳יפים חדשים בשמירה הזו</small> : free ? <small>ללא חיוב</small> : null}
-        </span>
-        <b className="ci-num" data-testid="chip-reception-total">{due === null ? '—' : formatIlsAfter(due)}</b>
-      </div>
+      <PaySummary chips={newChips} unitPrice={unitPrice} free={free} emptyText="אין צ׳יפים חדשים בשמירה הזו" />
 
       <div className="ci-fld ci-payfld">
         <span className="ci-lbl ci-strong" id="pay-method-label">
@@ -376,6 +398,51 @@ export function ReceptionPayment({
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+// ── How an issuance that ends a paid order ends (15/12/2026, C1) ────────────
+
+const HandoverIco = () => <Ico size={16}><path d="M20 6 9 17l-5-5" /><path d="M22 10 13.5 18.5" /></Ico>;
+const ClockIco = () => <Ico size={16}><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></Ico>;
+
+/**
+ * "נאסף" / "מוכן לאיסוף" — the choice an issuance that ends a paid order must
+ * end with (the completion of an office order; a paid save of "הנפק צ׳יפ").
+ * The cards of the payment methods (`.ci-payseg`, two in a row, one under
+ * 540px); NO default — nothing is selected until the staff choose, and the
+ * save stays off until then (the server refuses it too).
+ */
+export function PickupChoice({ value, onChange, disabled, reason, testId = 'chip-pickup-choice' }: {
+  value: ChipPickupChoice | null;
+  onChange: (v: ChipPickupChoice) => void;
+  disabled: boolean;
+  /** Why the save cannot go yet, as far as this choice goes (null = it can). */
+  reason: string | null;
+  testId?: string;
+}) {
+  const labelId = `${testId}-label`;
+  return (
+    <div className="ci-fld ci-payfld" data-testid={testId}>
+      <span className="ci-lbl ci-strong" id={labelId}>
+        סיום ההנפקה <span className="ci-req">*</span>
+      </span>
+      <div className="ci-payseg" role="radiogroup" aria-labelledby={labelId}>
+        {CHIP_PICKUP_CHOICES.map((c) => (
+          <button key={c} type="button" role="radio" aria-checked={value === c} className={cn(value === c && 'ci-on')}
+            disabled={disabled} onClick={() => onChange(c)} data-testid={`chip-pickup-${c}`}>
+            <span className="ci-payic">{value === c ? <CheckIco /> : c === 'collected' ? <HandoverIco /> : <ClockIco />}</span>
+            <span className="ci-paytxt"><b>{CHIP_PICKUP_LABEL[c]}</b><small>{CHIP_PICKUP_SUB[c]}</small></span>
+          </button>
+        ))}
+      </div>
+      {reason && (
+        <p className="ci-reason ci-flat" role="status" data-testid={`${testId}-reason`}>
+          <AlertIco size={13} />
+          <span>{reason}</span>
+        </p>
+      )}
     </div>
   );
 }

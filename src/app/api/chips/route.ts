@@ -9,6 +9,8 @@ import { RECEPTION_MAX_PAID_CHIPS } from '@/lib/chipOrders/reception';
 import { isElevatedRole } from '@/lib/permissions/constants';
 import { hasPermission } from '@/lib/permissions/check';
 import { processDueDocuments } from '@/lib/chipOrders/documents';
+import { notifyChipOrder } from '@/lib/chipOrders/notify';
+import { CHIP_PICKUP_REQUIRED } from '@/lib/chipOrders/staffOrder';
 import { legacyChipBodyToInput, MAX_CHIPS_PER_GROUP } from '@/lib/chips/issueGroups';
 import {
   CHIP_TABS,
@@ -265,7 +267,8 @@ export async function POST(req: NextRequest) {
   }
 
   // Who ordered, and how the new chips of this save are paid.
-  const receptionParsed = chipReceptionSchema.safeParse({ orderer: bodyRec.orderer, payment: bodyRec.payment });
+  // …and how a paid save ends (15/12/2026, C1): "נאסף" / "מוכן לאיסוף".
+  const receptionParsed = chipReceptionSchema.safeParse({ orderer: bodyRec.orderer, payment: bodyRec.payment, pickup: bodyRec.pickup });
   if (!receptionParsed.success) {
     const issues = receptionParsed.error.issues;
     return NextResponse.json({ error: issues[0]?.message ?? 'invalid_body', issues }, { status: 400 });
@@ -388,12 +391,15 @@ export async function POST(req: NextRequest) {
     // A recorded payment has its Morning document queued with it — give the
     // queue a turn after the answer (26/11/2026).
     if (order) after(() => processDueDocuments().then(() => undefined));
+    // "מוכן לאיסוף" (15/12/2026, C3): the order waits for pickup, and whoever
+    // ordered gets the "ready" message a web order gets — once this committed.
+    if (order?.status === 'ready') after(() => notifyChipOrder(order.id, 'ready'));
 
     return NextResponse.json(
       {
         items,
         updated,
-        order: order ? { id: order.id, order_number: order.order_number, total: order.total, method: order.method } : null,
+        order: order ? { id: order.id, order_number: order.order_number, total: order.total, method: order.method, status: order.status } : null,
         record: record ? { id: record.id } : null,
       },
       { status: items.length > 0 ? 201 : 200 },
@@ -445,7 +451,17 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'בהזמנת בדיקה לא נרשם תשלום', code: err.code }, { status: 400 });
         case 'test_card_payment':
           return NextResponse.json({ error: 'תשלום בדיקה אינו מנפיק צ׳יפים — הבדיקה הסתיימה בתשלום', code: err.code }, { status: 400 });
+        case 'pickup_required':
+          return NextResponse.json({ error: CHIP_PICKUP_REQUIRED, code: err.code }, { status: 400 });
       }
+    }
+    if (err instanceof Error && err.message === 'order_awaiting_staff_issue') {
+      // An office order still waiting for its chips is completed in its own
+      // window only — exactly its quantity, with "נאסף" / "מוכן לאיסוף" (B7).
+      return NextResponse.json(
+        { error: 'הזמנת משרד שממתינה להנפקה משלימים בחלון ההזמנה — בדיוק בכמות שהוזמנה', code: 'order_awaiting_staff_issue' },
+        { status: 409 },
+      );
     }
     if (err instanceof ChipNumberTakenError) {
       // group_index lets the UI mark the exact offending tag red.

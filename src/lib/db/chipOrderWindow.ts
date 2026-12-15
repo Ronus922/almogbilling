@@ -11,6 +11,7 @@ import {
   type ChipOrderWindowItem, type ChipOrderWindowOrder,
 } from '@/lib/chipOrders/model';
 import { RECEPTION_MAX_PAID_CHIPS, receptionAmount, sameAmount, type ReceptionPaymentMethod } from '@/lib/chipOrders/reception';
+import { staffOrderAwaitingIssue, type ChipPickupChoice } from '@/lib/chipOrders/staffOrder';
 import { enqueueDocumentInTx } from '@/lib/db/chipOrderDocuments';
 import { morningConfig } from '@/lib/morning/client';
 import { israelDate } from '@/lib/morning/documents';
@@ -72,7 +73,8 @@ export async function getChipOrderWindow(itemId: string): Promise<ChipOrderWindo
             o.payplus_reversal_at, (o.cancel_completed_at is not null) as cancel_completed,
             (o.cancel_requested_at is not null) as cancel_requested,
             o.closed_by_hand_at, o.closed_by_hand_by_name, o.closed_by_hand_reason, o.closed_by_hand_step,
-            (select x.order_number from public.chip_orders x where x.id = o.extra_of_order_id) as extra_of_order_number
+            (select x.order_number from public.chip_orders x where x.id = o.extra_of_order_id) as extra_of_order_number,
+            o.staff_order
        from public.chip_order_items i
        join public.chip_orders o on o.id = i.order_id
       where i.id = $1 and o.status <> 'pending_payment'`,
@@ -234,6 +236,9 @@ export interface WindowSaveInput {
    *  the apartment line paid for online. Required when the save has any;
    *  ignored when it has none. The amount is what the window showed. */
   extraPayment?: { method: ReceptionPaymentMethod; amount: number } | null;
+  /** The completion of an office order (15/12/2026, sections B7 / C1): how the
+   *  issuance ends — required then, and refused on any other save. */
+  pickup?: ChipPickupChoice | null;
 }
 
 export interface WindowSaveResult {
@@ -242,6 +247,25 @@ export interface WindowSaveResult {
   /** The extra chips of the save: how many, how they were settled, and the
    *  reception order a recorded payment made. Null = the save had none. */
   extra: { chips: number; method: ReceptionPaymentMethod; order: { id: string; order_number: number; total: number } | null } | null;
+  /** The save completed an office order: where it ended. Null otherwise. */
+  completed: ChipPickupChoice | null;
+}
+
+/** The completion of an office order cannot go (15/12/2026): its new chip
+ *  numbers are not EXACTLY the quantity that was ordered (`count_mismatch`,
+ *  `expected` = that quantity), it names no pickup choice (`pickup_required`),
+ *  or a pickup choice came with a save that completes nothing
+ *  (`not_awaiting_issue` — the order was completed meanwhile, or never was an
+ *  office order). Nothing was saved. */
+export class StaffIssueError extends Error {
+  constructor(
+    readonly code: 'count_mismatch' | 'pickup_required' | 'not_awaiting_issue',
+    readonly expected: number | null = null,
+    readonly entered: number | null = null,
+  ) {
+    super(code);
+    this.name = 'StaffIssueError';
+  }
 }
 
 /** A number another chip holds — `holderIndex` is the block's index in the
@@ -329,9 +353,10 @@ export async function saveChipOrderWindow(
       await client.query<{
         status: ChipOrderStatus; order_number: number; is_test: boolean; role: ChipResidentRole; full_name: string; phone_e164: string | null;
         email: string | null; address: string | null; address_street: string | null; address_city: string | null; address_zip: string | null;
-        undoing: boolean;
+        undoing: boolean; staff_order: boolean;
       }>(
         `select status, order_number, is_test, role, full_name, phone_e164, email, address, address_street, address_city, address_zip,
+                staff_order,
                 -- The money is going back (27/11/2026): "ביטול וזיכוי" started,
                 -- a refund sent or recorded, or PayPlus showed the charge
                 -- cancelled / refunded — as the reception's own save checks.
@@ -348,6 +373,14 @@ export async function saveChipOrderWindow(
     if (order.undoing && input.holders.some((h) => h.new_chips.some((n) => n.number.trim() !== ''))) {
       throw new ChipOrderStateError('order_undoing');
     }
+    // An office order still waiting for its chips (15/12/2026, B7 / C1): this
+    // save completes it — EXACTLY the ordered quantity (checked below, once the
+    // lines are read) and a pickup choice. A pickup choice on any other save is
+    // refused: the order was completed meanwhile, or is not an office order.
+    const completing = staffOrderAwaitingIssue(order);
+    const pickup = input.pickup ?? null;
+    if (!completing && pickup) throw new StaffIssueError('not_awaiting_issue');
+    if (completing && !pickup) throw new StaffIssueError('pickup_required');
 
     const items = (
       await client.query<{ id: string; contact_id: string; apartment_number: string; chips_count: number; match_status: string; linked: number }>(
@@ -522,6 +555,14 @@ export async function saveChipOrderWindow(
       }
     }
 
+    // The completion of an office order: the new numbers of this save, over
+    // every block, are exactly what the order still waits for.
+    if (completing) {
+      const expected = items.reduce((sum, i) => sum + Math.max(0, i.chips_count - i.linked), 0);
+      const entered = lots.reduce((sum, lot) => sum + lot.chips.length, 0);
+      if (entered !== expected) throw new StaffIssueError('count_mismatch', expected, entered);
+    }
+
     // ── Which of the new numbers are inside the paid quantity ──────────────
     // Each person first takes what is left of the quantity THEY ordered; room
     // the line still has after that goes to the others, in the order of the
@@ -627,6 +668,16 @@ export async function saveChipOrderWindow(
       }
     }
 
+    // The office order is complete with this save: it is ready from here on
+    // (the chips module issues onto an office order only once it left `paid`
+    // — issueChipGroupsInTx), and "נאסף" moves it on below.
+    if (completing) {
+      await client.query(
+        `update public.chip_orders set status = 'ready', ready_at = now(), updated_at = now() where id = $1`,
+        [orderId],
+      );
+    }
+
     let issued = 0;
     let updated = 0;
     for (const [contactId, b] of byContact) {
@@ -703,7 +754,29 @@ export async function saveChipOrderWindow(
       );
     }
     if (input.guardNote !== undefined) await writeGuardNoteInTx(client, orderId, input.guardNote, actor);
-    return { issued, updated, extra };
+
+    // How the completion of the office order ends (C1): "נאסף" — handed over
+    // now, exactly as a paid save of "הנפק צ׳יפ" ends (C2); "מוכן לאיסוף" — the
+    // ready state of a web order (C3; the route sends its "ready" message once
+    // this commits). The trail in this same transaction.
+    let completed: ChipPickupChoice | null = null;
+    if (completing && pickup) {
+      if (pickup === 'collected') {
+        await client.query(
+          `update public.chip_orders set status = 'collected', collected_at = now(), updated_at = now() where id = $1`,
+          [orderId],
+        );
+      }
+      await writeAuditInTx(client, {
+        actorUserId: actor.id,
+        action: pickup === 'collected' ? 'collected' : 'ready',
+        entityType: 'chip_order',
+        entityId: orderId,
+        metadata: { via: 'staff_order_issue', order_number: order.order_number, chips: issued, pickup },
+      });
+      completed = pickup;
+    }
+    return { issued, updated, extra, completed };
   });
 }
 

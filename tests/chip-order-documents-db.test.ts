@@ -275,7 +275,7 @@ async function receptionSave(method: 'cash' | 'bank_transfer' | 'none', n: numbe
   const numbers = Array.from({ length: n }, () => { chipSeq += 1; return `D${tag}${chipSeq}`; });
   return saveReceptionWindow(
     { contact_id: made.contacts[APT.reception]!, groups: [{ resident_role: 'other', holder_name: 'אורח בקבלה', chip_type: 'physical', numbers }] },
-    { orderer: { ...EMPTY_RECEPTION_ORDERER, name: 'משלם בקבלה' }, payment: { method, amount: method === 'none' ? 0 : n * PRICE } },
+    { orderer: { ...EMPTY_RECEPTION_ORDERER, name: 'משלם בקבלה' }, payment: { method, amount: method === 'none' ? 0 : n * PRICE }, pickup: method === 'none' ? null : 'collected' },
     PRICE,
     admin,
   );
@@ -1022,7 +1022,7 @@ d('Morning documents of chip orders — the queue, the issuer, and every point t
     chipSeq += 2;
     const rec = await saveReceptionWindow(
       { contact_id: made.contacts[APT.reception]!, groups: [{ resident_role: 'other', holder_name: 'אורח הנעילה', chip_type: 'physical', numbers: [`D${tag}${chipSeq - 1}`, `D${tag}${chipSeq}`] }] },
-      { orderer: { name: 'משה משלם', phone: '0539500074', email: 'moshe-payer@example.test', street: 'הנשיא 5', city: 'חיפה', zip: '3460000' }, payment: { method: 'cash', amount: 2 * PRICE } },
+      { orderer: { name: 'משה משלם', phone: '0539500074', email: 'moshe-payer@example.test', street: 'הנשיא 5', city: 'חיפה', zip: '3460000' }, payment: { method: 'cash', amount: 2 * PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );
@@ -1060,7 +1060,7 @@ d('Morning documents of chip orders — the queue, the issuer, and every point t
     chipSeq += 1;
     const bare = await saveReceptionWindow(
       { contact_id: made.contacts[APT.reception]!, groups: [{ resident_role: 'other', holder_name: 'רותם מחזיקה', chip_type: 'physical', numbers: [`D${tag}${chipSeq}`] }] },
-      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE } },
+      { orderer: EMPTY_RECEPTION_ORDERER, payment: { method: 'cash', amount: PRICE }, pickup: 'collected' },
       PRICE,
       admin,
     );

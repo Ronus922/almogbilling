@@ -36,7 +36,8 @@ describe('the payment methods of the reception window', () => {
   });
 
   it('a STORED method in words — the one recorded before the split is shown as it was', () => {
-    expect(STORED_PAYMENT_LABEL).toEqual({ cash: 'מזומן', bank_transfer: 'העברה בנקאית', card: 'אשראי', cash_transfer: 'מזומן או העברה' });
+    // "בלינק" (15/12/2026): an order placed in the office, marked paid in Bllink.
+    expect(STORED_PAYMENT_LABEL).toEqual({ cash: 'מזומן', bank_transfer: 'העברה בנקאית', card: 'אשראי', cash_transfer: 'מזומן או העברה', bllink: 'בלינק' });
     // "ללא חיוב" is never a stored method: a no-charge save makes no order.
     expect(STORED_PAYMENT_LABEL.none).toBeUndefined();
   });

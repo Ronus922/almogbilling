@@ -520,8 +520,8 @@ export async function issueChipGroupsInTx(
   const orderItemIds = [...new Set(groups.map((g) => input.groups[g.index].order_item_id).filter((v): v is string => !!v))].sort();
   for (const orderItemId of orderItemIds) {
     const item = (
-      await client.query<{ contact_id: string; status: string }>(
-        `select i.contact_id, o.status
+      await client.query<{ contact_id: string; status: string; staff_order: boolean }>(
+        `select i.contact_id, o.status, o.staff_order
            from public.chip_order_items i
            join public.chip_orders o on o.id = i.order_id
           where i.id = $1
@@ -531,6 +531,10 @@ export async function issueChipGroupsInTx(
     ).rows[0];
     if (!item || item.contact_id !== input.contact_id) throw new Error('order_item_not_found');
     if (!isOpenChipOrder(item.status as ChipOrderStatus)) throw new Error('order_not_open');
+    // An office order still waiting for its chips (15/12/2026, B7) is
+    // completed in its own window only — exactly its quantity, with a pickup
+    // choice (saveChipOrderWindow moves it to `ready` before it issues).
+    if (item.staff_order && item.status === 'paid') throw new Error('order_awaiting_staff_issue');
   }
 
   const created: ChipWithHolder[] = [];

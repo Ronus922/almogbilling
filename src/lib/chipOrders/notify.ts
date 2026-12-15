@@ -27,6 +27,10 @@ import type { ChipOrderNotifyKind } from './model';
 
 const WA_WAIT_CAP_MS = 5 * 60_000;
 
+/** An Israeli mobile as the order tables store it — what WhatsApp is sent to
+ *  (the CHECK of a web order's phone_e164). */
+const ISRAELI_MOBILE_E164 = /^\+9725\d{8}$/;
+
 export function formatDueText(iso: string | null): string | null {
   if (!iso) return null;
   return new Intl.DateTimeFormat('he-IL', {
@@ -88,8 +92,11 @@ export async function notifyChipOrder(orderId: string, kind: ChipOrderNotifyKind
     const order = await getOrderForNotify(orderId);
     if (!order) return;
     // An order of the reception (cash, transfer, or a card at the desk —
-    // 26/11/2026) is paid and handed over in person: nobody is messaged.
-    if (order.source === 'reception') return;
+    // 26/11/2026; an office order — 15/12/2026) is paid in person: nobody is
+    // messaged about it — except "ready" (15/12/2026, C3): a reception order
+    // left READY for pickup gets the message a web order gets, on the channels
+    // it has (a reception order may have no email, or no mobile).
+    if (order.source === 'reception' && kind !== 'ready') return;
     const settings = kind === 'ready' ? await getChipOrderSettings() : null;
     const msg = chipOrderMessage({
       kind,
@@ -108,9 +115,16 @@ export async function notifyChipOrder(orderId: string, kind: ChipOrderNotifyKind
       receiptByEmail: !order.is_test && Boolean(order.email) && receiptsAreEmailed(),
       isTest: order.is_test,
     });
+    // A web order always has both (the CHECKs of chip_orders); a channel an
+    // order has no address for is recorded as skipped, never tried.
+    const mobile = order.phone_e164 && ISRAELI_MOBILE_E164.test(order.phone_e164) ? order.phone_e164 : null;
     await Promise.allSettled([
-      viaEmail(orderId, kind, order.email, renderTemplate('chip-order', msg)),
-      viaWhatsApp(orderId, kind, order.phone_e164, chipOrderWhatsAppText(msg)),
+      order.email
+        ? viaEmail(orderId, kind, order.email, renderTemplate('chip-order', msg))
+        : recordChipOrderNotification({ orderId, kind, channel: 'email', status: 'skipped', error: 'אין כתובת מייל בהזמנה' }),
+      mobile
+        ? viaWhatsApp(orderId, kind, mobile, chipOrderWhatsAppText(msg))
+        : recordChipOrderNotification({ orderId, kind, channel: 'whatsapp', status: 'skipped', error: 'אין מספר נייד בהזמנה' }),
     ]);
   } catch (err) {
     logger.error('[chip-orders] notify failed', { orderId, kind, err });

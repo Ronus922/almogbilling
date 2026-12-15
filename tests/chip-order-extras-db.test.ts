@@ -167,7 +167,7 @@ d('extra chips added to a web order, on the DB', () => {
 
   it('numbers inside the quantity the line paid for need no payment — as before', async () => {
     const res = await win.saveChipOrderWindow(order.id, { holders: [block(order, 0, [num(1)])] }, admin, PRICE);
-    expect(res).toEqual({ issued: 1, updated: 0, extra: null });
+    expect(res).toEqual({ issued: 1, updated: 0, extra: null, completed: null });
     expect(await chipOf(num(1))).toMatchObject({ order_item_id: order.items[APT(1)], order_holder_id: order.holders[0] });
   });
 
@@ -332,7 +332,7 @@ d('extra chips added to a web order, on the DB', () => {
     for (const n of [num(10), num(11), num(12)]) await chipsDb.deactivateChip((await chipOf(n)).id, { reason: 'damaged' }, admin);
     // …and one new number fits inside the paid quantity again: no payment needed.
     const res = await win.saveChipOrderWindow(free.id, { holders: [block(free, 0, [num(13)])] }, admin, PRICE);
-    expect(res).toEqual({ issued: 1, updated: 0, extra: null });
+    expect(res).toEqual({ issued: 1, updated: 0, extra: null, completed: null });
     // The next one is extra again.
     await expect(win.saveChipOrderWindow(free.id, { holders: [block(free, 0, [num(14)])] }, admin, PRICE)).rejects.toMatchObject({ code: 'payment_required' });
   });

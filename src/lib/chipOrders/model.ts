@@ -446,6 +446,10 @@ export interface ChipOrderRow {
   /** Paid by card while its agreement boxes were not recorded (28/11/2026):
    *  tagged "שולם בלי אישור התנאים". */
   consent_missing?: boolean;
+  /** An order placed in the office (15/12/2026): paid in cash or in Bllink,
+   *  its chips issued later, in its window — exactly its quantity. Optional:
+   *  a tab left open across a deploy. */
+  staff_order?: boolean;
 }
 
 /** One "פרטי הזמנה" section of the issue window: an OPEN order of the same
@@ -643,6 +647,9 @@ export interface ChipOrderWindowOrder {
   closed_by_hand_by_name: string | null;
   closed_by_hand_reason: string | null;
   closed_by_hand_step: CloseByHandStep | null;
+  /** Placed in the office (15/12/2026): while it is `paid`, the window
+   *  completes it — exactly its quantity, and "נאסף" / "מוכן לאיסוף". */
+  staff_order: boolean;
 }
 
 /** The step of "ביטול וזיכוי" a super admin closed by hand (27/11/2026). */

@@ -90,7 +90,8 @@ import {
   PersonSegment, PlusIco, ROLE_SHORT, RoleSegment, Section, UsersIco, WalletIco, useChipQuickActions, type PendingChip,
 } from './issue-sheet/parts';
 import { OrderIssueSheet } from './issue-sheet/OrderIssueSheet';
-import { LeaseExtend, LeaseField, OrdererForm, ReceptionPayment, ReceptionRecords, UserIco } from './issue-sheet/reception';
+import { LeaseExtend, LeaseField, OrdererForm, PickupChoice, ReceptionPayment, ReceptionRecords, UserIco } from './issue-sheet/reception';
+import { CHIP_PICKUP_LABEL, CHIP_PICKUP_REQUIRED, type ChipPickupChoice } from '@/lib/chipOrders/staffOrder';
 import { israelToday, leaseDateLabel } from '@/lib/chips/lease';
 import { FieldError, fieldErrorAria } from '@/components/forms/FieldError';
 import { ReceptionWebOrders } from './issue-sheet/webOrders';
@@ -305,6 +306,8 @@ function RegistryIssueSheet({
   // "מזומן" / "העברה בנקאית" confirm a SUM: the one on the screen when it was chosen.
   const [method, setMethod] = useState<ReceptionPaymentMethod | null>(null);
   const [confirmedAmount, setConfirmedAmount] = useState<number | null>(null);
+  // How a PAID save ends (15/12/2026, C1): "נאסף" / "מוכן לאיסוף" — no default.
+  const [pickup, setPickup] = useState<ChipPickupChoice | null>(null);
   // "אשראי" (26/11/2026): the reception order the window's card payment pays,
   // and whether the server saw it paid (receptionCard.tsx).
   const [card, setCard] = useState<ReceptionCardState | null>(null);
@@ -375,6 +378,7 @@ function RegistryIssueSheet({
     setOrdererOwn(ORDERER_FOLLOWS);
     setMethod(null);
     setConfirmedAmount(null);
+    setPickup(null);
     setCard(null);
     setCardCharging(false);
     cardSessionRef.current += 1;
@@ -640,6 +644,11 @@ function RegistryIssueSheet({
     ? receptionCardReason(card, totalPending) ?? receptionPaymentReason({ newChips: totalPending, method, amount: card?.amount ?? amount, confirmedAmount: card?.amount ?? null })
     : receptionPaymentReason({ newChips: totalPending, method, amount, confirmedAmount });
   const leaseBusy = blocks.some((b) => b.leaseBusy);
+  // A save of NEW chips paid in cash, by a transfer or by card makes (or
+  // settles) an order — and ends with "נאסף" / "מוכן לאיסוף" (15/12/2026, C1).
+  // "ללא חיוב" makes no order: there is nothing to collect or wait for.
+  const pickupAsked = totalPending > 0 && method !== null && method !== 'none';
+  const pickupReason = pickupAsked && pickup === null ? CHIP_PICKUP_REQUIRED : null;
 
   /** The name a block MUST have for the staff (4.8, 28/11/2026) — only what
    *  the server requires: a guest's name, always; and, when the new chips are
@@ -676,6 +685,7 @@ function RegistryIssueSheet({
     // New chips need a payment method, and what was typed about the orderer
     // must be storable; edits of saved chips alone need neither.
     payReason === null &&
+    pickupReason === null &&
     (totalPending === 0 || Object.keys(ordererBad).length === 0) &&
     !leaseBusy &&
     // A card charge in flight or unconfirmed: settle it first (the save would
@@ -946,6 +956,7 @@ function RegistryIssueSheet({
     setOrdererOwn(ORDERER_FOLLOWS);
     setMethod(null);
     setConfirmedAmount(null);
+    setPickup(null);
     setCard(null);
     setCardCharging(false);
     cardSessionRef.current += 1;
@@ -1019,13 +1030,15 @@ function RegistryIssueSheet({
                   : methodNow
                     ? { method: methodNow, amount: RECEPTION_CONFIRMED_METHODS.includes(methodNow) ? amount ?? 0 : 0 }
                     : null,
+                // How a paid save ends — the server requires it whenever it makes an order.
+                pickup: pickupAsked ? pickup : null,
               }
             : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         items?: unknown[]; error?: string; code?: string; chip_number?: string; group_index?: number | null;
-        order?: { order_number: number; total: number; method?: string | null } | null; record?: { id: string } | null;
+        order?: { order_number: number; total: number; method?: string | null; status?: string | null } | null; record?: { id: string } | null;
       };
       if (!res.ok) {
         const msg = data.error ?? 'הנפקת הצ׳יפ נכשלה';
@@ -1058,7 +1071,10 @@ function RegistryIssueSheet({
       toast.success(
         count > 1 ? `${count} צ׳יפים הונפקו` : count === 1 ? 'הצ׳יפ הונפק' : 'השינויים נשמרו',
         data.order
-          ? { description: `נרשם תשלום ${formatIlsAfter(data.order.total)}${paidBy ? ` — ${paidBy}` : ''} · הזמנה ${data.order.order_number}` }
+          ? {
+              description: `נרשם תשלום ${formatIlsAfter(data.order.total)}${paidBy ? ` — ${paidBy}` : ''} · הזמנה ${data.order.order_number}`
+                + (data.order.status === 'ready' ? ` · ${CHIP_PICKUP_LABEL.ready}` : ''),
+            }
           : data.record ? { description: RECEPTION_PAYMENT_LABEL.none } : undefined,
       );
       onIssued();
@@ -1445,6 +1461,15 @@ function RegistryIssueSheet({
             disabled={disabledAll}
             reason={payReason}
           />
+          {/* How a paid save ends (15/12/2026, C1) — only when it makes an order. */}
+          {pickupAsked && (
+            <PickupChoice
+              value={pickup}
+              onChange={(v) => { setDirty(true); setServerError(null); setPickup(v); }}
+              disabled={disabledAll}
+              reason={pickupReason}
+            />
+          )}
           <div className="ci-fld ci-notefld">
             <label htmlFor="chip-notes">הערה</label>
             <textarea id="chip-notes" value={notes} disabled={disabledAll} maxLength={2000} placeholder="הערות פנימיות על ההנפקה…"
